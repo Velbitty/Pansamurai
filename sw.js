@@ -1,7 +1,7 @@
 /* Install bundle. Cache only named application assets, never user requests. */
 'use strict';
-const VERSION = "c04a0fe4f709afbf";
-const APP_VERSION = "0.1.2";
+const VERSION = "751da274d11523a9";
+const APP_VERSION = "0.1.3";
 const APP = "Pansamurai";
 const FILES = ["OFL.txt","apple-touch-icon.png","index.html","information.html","manifest.webmanifest","offline.html","pansamurai.html","pwa-icon-192.png","pwa-icon-512.png","pwa-icon-maskable.png","pwa.js","update.html"];
 const MODELS = {};
@@ -14,7 +14,7 @@ const shellURLs = [...files.keys()];
 const entry = files.has(asset('index.html')) ? 'index.html' : 'studio.html';
 const models = new Map(Object.entries(MODELS).map(([file, meta]) => [asset(file), meta]));
 // Embedded at build time. Only cache the declared static URLs for this scope.
-const ESTIMATES = {"OFL.txt":4418,"apple-touch-icon.png":7458,"index.html":4764775,"information.html":12332,"manifest.webmanifest":804,"offline.html":1653,"pansamurai.html":4745015,"pwa-icon-192.png":11718,"pwa-icon-512.png":48660,"pwa-icon-maskable.png":34681,"pwa.js":19398,"update.html":8603};
+const ESTIMATES = {"OFL.txt":4418,"apple-touch-icon.png":7458,"index.html":4775021,"information.html":12332,"manifest.webmanifest":804,"offline.html":1653,"pansamurai.html":4755261,"pwa-icon-192.png":11718,"pwa-icon-512.png":48660,"pwa-icon-maskable.png":34681,"pwa.js":19398,"update.html":8603};
 const MiB = 1024 * 1024;
 const isFull = e => e?.name === 'QuotaExceededError' || e?.code === 'space';
 function spaceError(required, free) {

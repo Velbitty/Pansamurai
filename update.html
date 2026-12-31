@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#f2f4ef">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline' 'self'; connect-src 'self'; worker-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; object-src 'none'">
+<title>Pansamurai · 앱 설치 및 업데이트</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%231b2433'/%3E%3Cpath d='M32 14v34M20 48h24M14 22h36M16 22l-6 14h12ZM48 22l-6 14h12Z' fill='none' stroke='%23ddd8c8' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<script>
+(() => {
+  try {
+    const raw = localStorage.getItem('pansamurai.v1.state');
+    const theme = raw ? JSON.parse(raw)?.theme : '';
+    if (theme === 'dark' || theme === 'light') document.documentElement.dataset.theme = theme;
+  } catch {}
+})();
+</script>
+<style>
+:root{
+  --paper:#f2f4ef;--sheet:#fbfcf9;--ink:#1b2433;--pencil:#5f6977;--rule:#c7cdd4;--rule-soft:#dde2e7;
+  --hl:#ddd8c8;--hl-ink:#1b2433;--hl-rule:#b8b2a0;--focus:#5a5649;--ok:#1f6f50;--warn:#9a5b13;--danger:#a62b2b;
+  color-scheme:light;
+  font-family:"Pretendard","Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR",system-ui,sans-serif;
+}
+@media(prefers-color-scheme:dark){
+  :root:not([data-theme="light"]){
+    --paper:#15181d;--sheet:#1b1f25;--ink:#e8ebef;--pencil:#9aa3b0;--rule:#343b45;--rule-soft:#282e37;
+    --hl:#cfc9b6;--hl-ink:#14171b;--hl-rule:#8f8977;--focus:#cfc9b6;--ok:#62c39a;--warn:#e5a957;--danger:#f08282;
+    color-scheme:dark;
+  }
+}
+:root[data-theme="dark"]{
+  --paper:#15181d;--sheet:#1b1f25;--ink:#e8ebef;--pencil:#9aa3b0;--rule:#343b45;--rule-soft:#282e37;
+  --hl:#cfc9b6;--hl-ink:#14171b;--hl-rule:#8f8977;--focus:#cfc9b6;--ok:#62c39a;--warn:#e5a957;--danger:#f08282;
+  color-scheme:dark;
+}
+*{box-sizing:border-box}
+body{
+  margin:0;min-height:100svh;background:var(--paper);color:var(--ink);
+  display:grid;place-items:center;padding:24px 16px;
+  font-size:15.5px;line-height:1.68;word-break:keep-all;overflow-wrap:anywhere;
+}
+main{width:min(560px,100%);display:flex;flex-direction:column;gap:14px}
+header{
+  display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;
+  padding:4px 2px;
+}
+.brand{
+  display:inline-flex;align-items:center;gap:10px;text-decoration:none;color:var(--ink);
+  font-weight:800;font-size:21px;letter-spacing:-.03em;
+}
+.brand svg{width:30px;height:30px;flex-shrink:0}
+.badge{
+  display:inline-flex;align-items:center;padding:2px 9px;border-radius:999px;
+  background:var(--hl);color:var(--hl-ink);border:1px solid var(--hl-rule);
+  font-size:12px;font-weight:750;letter-spacing:0;
+}
+.card{
+  background:var(--sheet);border:1px solid var(--rule);border-radius:18px;
+  padding:clamp(20px,4.5vw,28px);box-shadow:0 6px 24px #0000000a;
+}
+h1{margin:0 0 8px;font-size:23px;letter-spacing:-.03em;line-height:1.3}
+h2{margin:0 0 10px;font-size:16.5px;letter-spacing:-.02em}
+.ver-line{
+  margin:0 0 12px;font-size:13.8px;color:var(--pencil);font-variant-numeric:tabular-nums;
+}
+#install-state{
+  margin:0 0 14px;padding:13px 15px;border-radius:12px;
+  background:var(--paper);border:1px solid var(--rule-soft);border-left:4px solid var(--hl-rule);
+  font-size:15.5px;font-weight:700;color:var(--ink);min-height:3.2em;
+}
+#install-state[data-tone="ok"]{border-left-color:var(--ok)}
+#install-state[data-tone="warn"]{border-left-color:var(--warn)}
+#install-state[data-tone="danger"]{border-left-color:var(--danger)}
+progress{width:100%;height:10px;margin:4px 0 14px;accent-color:var(--ink)}
+.warn-box{
+  margin:0 0 14px;padding:12px 14px;border-radius:11px;
+  background:var(--hl);color:var(--hl-ink);border:1px solid var(--hl-rule);
+  font-size:13.6px;line-height:1.6;
+}
+.controls{display:flex;align-items:center;flex-wrap:wrap;gap:9px;margin-top:16px}
+.btn{
+  display:inline-flex;justify-content:center;align-items:center;gap:6px;
+  text-decoration:none;font:inherit;font-size:14.5px;font-weight:700;
+  min-height:44px;padding:8px 16px;border-radius:11px;
+  border:1px solid var(--rule);background:var(--paper);color:var(--ink);cursor:pointer;
+  transition:border-color .15s,background .15s,transform .08s;
+}
+.btn:hover{border-color:var(--ink)}
+.btn:active{transform:translateY(1px)}
+.btn:focus-visible,a:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
+.btn:disabled{opacity:.65;cursor:wait}
+.btn.main{background:var(--hl);color:var(--hl-ink);border-color:var(--hl-rule)}
+.btn.main:hover{border-color:var(--ink)}
+.btn.primary{background:var(--ink);color:var(--paper);border-color:var(--ink)}
+.guide ul{margin:0;padding-left:18px;color:var(--pencil);font-size:13.8px}
+.guide li+li{margin-top:7px}
+.guide b{color:var(--ink)}
+footer{color:var(--pencil);font-size:13px;line-height:1.6;padding:2px 4px}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main id="update-center">
+  <header>
+    <a class="brand" href="./index.html" id="update-brand-link">
+      <svg viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <rect x="2" y="2" width="24" height="24" rx="6" stroke-width="1.8"/>
+        <path d="M14 7v14M9.5 21h9M7.5 11h13"/>
+        <path d="M8.5 11 6.5 16h4zM19.5 11l-2 5h4z" fill="currentColor" fill-opacity=".14"/>
+      </svg>
+      <span>Pansamurai</span>
+      <span class="badge">오프라인 PWA</span>
+    </a>
+    <a class="btn" id="update-back" href="./index.html">← 앱으로 돌아가기</a>
+  </header>
+
+  <section class="card" aria-labelledby="update-heading">
+    <h1 id="update-heading">앱 설치 및 업데이트</h1>
+    <p id="install-version" class="ver-line">설치된 버전 정보를 불러오는 중입니다…</p>
+    <p id="install-state" role="status" aria-live="polite">오프라인 준비 상태와 최신 버전을 확인하고 있습니다.</p>
+    <progress id="install-progress" aria-label="오프라인 앱 준비 상태" hidden></progress>
+    <p id="install-warning" class="warn-box" role="alert" tabindex="-1" hidden>열린 Pansamurai 창의 사건과 초안은 이 기기에 안전하게 자동 저장된 뒤 새 버전으로 전환됩니다. 저장 완료를 확인하지 못하면 업데이트를 보류합니다.</p>
+    <div class="controls">
+      <button id="install-apply" class="btn primary" type="button" hidden>저장 후 새 버전 적용</button>
+      <button id="install-confirm" class="btn main" type="button" hidden>앱 설치하기</button>
+      <button id="install-check" class="btn" type="button">업데이트 확인</button>
+      <a id="update-launch" class="btn main" href="./index.html">앱 열기</a>
+    </div>
+  </section>
+
+  <section class="card guide" aria-labelledby="guide-heading">
+    <h2 id="guide-heading">오프라인 설치 · 개인정보 안내</h2>
+    <ul>
+      <li><b>홈 화면 · 데스크톱 앱 설치</b>: Chrome·Edge에서는 브라우저 주소창의 설치 아이콘(또는 표시되는 <b>앱 설치하기</b> 버튼)을 사용하세요. iPhone·iPad Safari에서는 공유 메뉴에서 <b>홈 화면에 추가</b>를 선택하면 독립 앱으로 실행됩니다.</li>
+      <li><b>완전 오프라인 실행</b>: 처음 한 번 온라인 상태에서 준비 완료를 확인하면 이후 인터넷 연결 없이도 8대 법역 법리 해석, Posty 3 구문·요소 평가, 14종 문서 작성, PDF·ZIP·DOCX 저장을 기기 내에서 그대로 이용할 수 있습니다.</li>
+      <li><b>데이터 무전송 원칙</b>: 이 페이지는 앱 버전 파일(<code>pwa-release.json</code>)과 정적 앱 파일만 확인하며, 사용자가 입력한 법률 사안·초안·증거 목록은 외부 서버로 일절 전송되지 않습니다.</li>
+    </ul>
+  </section>
+
+  <footer>다른 창의 입력 내용은 그대로 유지되며, 업데이트 적용 시에도 자동 저장(YEONY-WORK:1) 검증 후 전환됩니다. 홈 화면 앱과 일반 브라우저의 저장소가 분리된 기기에서는 홈 화면 앱에서도 한 번 확인해 주세요.</footer>
+  <noscript>Pansamurai 업데이트 센터는 JavaScript가 필요합니다. 브라우저에서 JavaScript를 활성화한 뒤 다시 열어 주세요.</noscript>
+</main>
+<script defer src="./pwa.js"></script>
+</body>
+</html>

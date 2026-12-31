@@ -1,8 +1,9 @@
 /* Install bundle. Cache only named application assets, never user requests. */
 'use strict';
-const VERSION = "362e37a9f38e07e2";
+const VERSION = "c04a0fe4f709afbf";
+const APP_VERSION = "0.1.2";
 const APP = "Pansamurai";
-const FILES = ["OFL.txt","apple-touch-icon.png","index.html","information.html","manifest.webmanifest","offline.html","pansamurai.html","pwa-icon-192.png","pwa-icon-512.png","pwa-icon-maskable.png","pwa.js"];
+const FILES = ["OFL.txt","apple-touch-icon.png","index.html","information.html","manifest.webmanifest","offline.html","pansamurai.html","pwa-icon-192.png","pwa-icon-512.png","pwa-icon-maskable.png","pwa.js","update.html"];
 const MODELS = {};
 const SCOPE = self.registration.scope;
 const PREFIX = 'velvitty-pwa:' + APP + ':' + encodeURIComponent(SCOPE) + ':';
@@ -13,7 +14,7 @@ const shellURLs = [...files.keys()];
 const entry = files.has(asset('index.html')) ? 'index.html' : 'studio.html';
 const models = new Map(Object.entries(MODELS).map(([file, meta]) => [asset(file), meta]));
 // Embedded at build time. Only cache the declared static URLs for this scope.
-const ESTIMATES = {"OFL.txt":4418,"apple-touch-icon.png":7458,"index.html":4596613,"information.html":11836,"manifest.webmanifest":804,"offline.html":1653,"pansamurai.html":4580872,"pwa-icon-192.png":11718,"pwa-icon-512.png":48660,"pwa-icon-maskable.png":34681,"pwa.js":15379};
+const ESTIMATES = {"OFL.txt":4418,"apple-touch-icon.png":7458,"index.html":4764775,"information.html":12332,"manifest.webmanifest":804,"offline.html":1653,"pansamurai.html":4745015,"pwa-icon-192.png":11718,"pwa-icon-512.png":48660,"pwa-icon-maskable.png":34681,"pwa.js":19398,"update.html":8603};
 const MiB = 1024 * 1024;
 const isFull = e => e?.name === 'QuotaExceededError' || e?.code === 'space';
 function spaceError(required, free) {
@@ -132,6 +133,9 @@ async function prepare(port) {
 self.addEventListener('message', event => {
   if (event.data?.type === 'YEONY_SAVE_AND_APPLY') event.waitUntil(saveAndActivate(event));
   if (event.data?.type === 'PREPARE' && event.ports[0]) event.waitUntil(prepare(event.ports[0]));
+  if (event.data?.type === 'PANSAMURAI_INFO' && event.ports[0]) {
+    try { event.ports[0].postMessage({ app: APP, version: APP_VERSION, release: VERSION }); } catch {}
+  }
 });
 self.addEventListener('fetch', event => {
   const req = event.request;

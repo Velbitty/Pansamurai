@@ -1,57 +1,129 @@
-/* Velvitty PWA controls. No analytics; application files remain in the browser. */
+/* Pansamurai PWA controls — top-right header badge + dedicated update.html page (no bottom-right floating UI). */
 (() => {
   'use strict';
   if (window.top !== window || !/^https?:$/.test(location.protocol) || !('serviceWorker' in navigator)) return;
+
   const base = new URL('./', location.href);
-  const english = () => document.documentElement.lang.startsWith('en');
-  const words = (ko, en) => english() ? en : ko;
+  const scopeHref = base.href;
+  const el = id => document.getElementById(id);
+  const isUpdatePage = !!el('update-center');
+  const standalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+
   let installEvent = null;
   let registration = null;
+  let activeInfo = null;
+  let waitingInfo = null;
+  let serverRelease = null;
+  let ready = false;
+  let detail = '';
+  let updateNote = '';
+  let pending = false;
+  let checking = false;
+  let applying = false;
+
   function requestSavedUpdate(reg, button, report, complete) {
-    if (button.disabled) return;
+    if (button?.disabled) return;
     const worker = reg?.waiting;
     if (!worker) { report('대기 중인 업데이트가 없습니다.'); return; }
-    const channel = new MessageChannel(), old = button.textContent;
-    button.disabled = true; button.textContent = '작업 저장 중…';
+    const channel = new MessageChannel();
+    const old = button ? button.textContent : '';
+    if (button) { button.disabled = true; button.textContent = '작업 저장 후 적용 중…'; }
     let finished = false;
     function finish(ok, reason) {
       if (finished) return;
-      finished = true; clearTimeout(timer); channel.port1.close();
-      worker.removeEventListener('statechange', changed);
-      button.disabled = false; button.textContent = old;
+      finished = true;
+      clearTimeout(timer);
+      channel.port1.close();
+      worker.removeEventListener('statechange', onState);
+      if (button) { button.disabled = false; button.textContent = old; }
       if (ok) complete();
       else report('업데이트 보류 · ' + (reason || '저장 완료를 확인할 수 없습니다. 작업창을 그대로 두고 다시 시도해 주세요.'));
     }
     const timer = setTimeout(() => finish(false), 70000);
-    const changed = () => { if (worker.state === 'redundant') finish(false, '새 버전을 다시 확인해 주세요.'); };
-    worker.addEventListener('statechange', changed);
+    const onState = () => { if (worker.state === 'redundant') finish(false, '새 버전을 다시 확인해 주세요.'); };
+    worker.addEventListener('statechange', onState);
     channel.port1.onmessage = event => finish(event.data?.ok, event.data?.message);
     channel.port1.onmessageerror = () => finish(false);
-    try { worker.postMessage({ type: 'YEONY_SAVE_AND_APPLY' }, [channel.port2]); } catch { finish(false); }
+    try { worker.postMessage({ type: 'YEONY_SAVE_AND_APPLY' }, [channel.port2]); }
+    catch { finish(false); }
   }
-  let updateNote = '';
-  let ready = false, detail = '';
-  let pending = false;
+
+  function describeWorker(worker) {
+    if (!worker) return Promise.resolve(null);
+    return new Promise(resolve => {
+      const ch = new MessageChannel();
+      const timer = setTimeout(() => { ch.port1.close(); resolve(null); }, 4000);
+      ch.port1.onmessage = e => {
+        clearTimeout(timer);
+        ch.port1.close();
+        const d = e.data;
+        resolve(d && d.release ? { version: d.version || '', release: d.release } : null);
+      };
+      ch.port1.onmessageerror = () => { clearTimeout(timer); ch.port1.close(); resolve(null); };
+      try { worker.postMessage({ type: 'PANSAMURAI_INFO' }, [ch.port2]); }
+      catch { clearTimeout(timer); ch.port1.close(); resolve(null); }
+    });
+  }
+
+  async function refreshWorkerInfo() {
+    if (!registration) return;
+    const [act, wait] = await Promise.all([
+      describeWorker(registration.active),
+      describeWorker(registration.waiting)
+    ]);
+    activeInfo = act;
+    waitingInfo = wait;
+    pending = !!registration.waiting && !!registration.active;
+    draw();
+  }
+
+  async function fetchServerRelease() {
+    if (!isUpdatePage || navigator.onLine === false) return null;
+    const url = new URL('pwa-release.json', base);
+    url.searchParams.set('check', Date.now().toString(36));
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 15000);
+    try {
+      const res = await fetch(url, { cache: 'no-store', credentials: 'omit', signal: ctrl.signal });
+      if (!res.ok) return null;
+      const data = await res.json();
+      const rev = data?.release || data?.revision || '';
+      if (!/^[0-9a-f]{16}$/.test(rev)) return null;
+      return { version: data?.version || '', release: rev };
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   function changed(reg) {
     registration = reg;
     const check = () => {
       pending = !!reg.waiting && !!reg.active;
-      draw();
+      refreshWorkerInfo();
     };
     function follow() {
       reg.installing?.addEventListener('statechange', check);
       check();
     }
     reg.addEventListener('updatefound', follow);
-    document.addEventListener('visibilitychange', () => { if (!document.hidden) { check(); updatePWA(reg).catch(() => {}); } });
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) {
+        check();
+        updatePWA(reg).catch(() => {});
+      }
+    });
     follow();
   }
+
   const pwaJobs = new Map(), pwaScopes = new Map(), pwaUpdates = new WeakMap();
   const pwaDelays = [2000, 8000, 30000];
   function pwaScope(scope) {
     if (!pwaScopes.has(scope)) pwaScopes.set(scope, {});
     return pwaScopes.get(scope);
   }
+
   navigator.serviceWorker?.addEventListener('message', event => {
     const info = event.data, slot = pwaScopes.get(info?.scope);
     if (!slot || info.type !== 'YEONY_STORAGE_ERROR' || event.source?.scriptURL !== new URL('sw.js', info.scope).href) return;
@@ -61,6 +133,7 @@
     slot.reason = reason; slot.shown = Date.now();
     slot.warn?.(reason);
   });
+
   function waitPWA(ms) {
     return new Promise(resolve => {
       function resume() {
@@ -76,6 +149,7 @@
       }, ms);
     });
   }
+
   function monitorPWA(reg) {
     if (pwaUpdates.has(reg)) return pwaUpdates.get(reg);
     const status = { attempt: 0 }, slot = pwaScope(reg.scope);
@@ -97,11 +171,14 @@
         if (worker.state === 'installed' || worker.state === 'activated') {
           status.attempt = 0; slot.failure = null;
         }
+        refreshWorkerInfo();
       });
     }
-    reg.addEventListener('updatefound', observe); observe();
+    reg.addEventListener('updatefound', observe);
+    observe();
     return status;
   }
+
   async function updatePWA(reg, retrying = false) {
     const status = monitorPWA(reg);
     if (status.check) return status.check;
@@ -111,6 +188,7 @@
     status.check = reg.update().catch(error => { status.retry(); throw error; }).finally(() => { status.check = null; });
     return status.check;
   }
+
   async function registerPWA(scope) {
     const sw = navigator.serviceWorker, slot = pwaScope(scope);
     slot.failure = null;
@@ -135,11 +213,13 @@
         else if (worker.state === 'redundant') finish(false);
       }
       const timer = setTimeout(() => finish(false), 180000);
-      worker.addEventListener('statechange', state); state();
+      worker.addEventListener('statechange', state);
+      state();
     });
     monitorPWA(reg);
     return reg;
   }
+
   async function retryPWA(scope, action, notify) {
     const slot = pwaScope(scope);
     for (let attempt = 0; ; attempt++) {
@@ -154,6 +234,7 @@
       }
     }
   }
+
   function preparePWA(baseUrl, notify, watch = () => {}, suite = false) {
     const scope = new URL('./', baseUrl).href;
     if (!navigator.serviceWorker) { notify('이 브라우저에서는 오프라인 저장을 지원하지 않습니다.', false); return; }
@@ -207,69 +288,189 @@
     return job.done;
   }
 
-  const standalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
-  const host = document.createElement('velvitty-pwa');
-  const shadow = host.attachShadow({ mode: 'open' });
-  shadow.innerHTML = `<style>
-    :host{position:fixed;right:max(12px,env(safe-area-inset-right));bottom:max(12px,env(safe-area-inset-bottom));z-index:10000;font:13px/1.55 system-ui,-apple-system,sans-serif;color:#f5f5f5;text-align:left;letter-spacing:normal}
-    *{box-sizing:border-box}button{font:inherit;cursor:pointer}button:focus-visible,a:focus-visible{outline:3px solid #ddd8c8;outline-offset:3px}
-    .open{border:1px solid #ffffff3d;border-radius:99px;padding:9px 13px;background:#1b2433;color:#fff;box-shadow:0 3px 16px #0002;min-height:40px}
-    .panel{width:min(310px,calc(100vw - 24px));margin-bottom:8px;padding:18px;border:1px solid #ffffff38;border-radius:18px;background:#1b2433;box-shadow:0 8px 40px #0004}
-    [hidden]{display:none!important}h2{font-size:16px;margin:0 0 9px}p{margin:8px 0;color:#dce2ea}.actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}
-    .action{border:1px solid #ffffff38;border-radius:9px;background:#ddd8c8;color:#1b2433;font-weight:700;padding:8px 12px;min-height:40px}.close{background:transparent;color:#fff;font-weight:500}.status{font-size:12px;color:#b8c2ce}
-    @media print{:host{display:none}}
-  </style><section class="panel" id="panel" aria-labelledby="title" hidden><h2 id="title"></h2><p id="message"></p><p class="status" id="status" role="status" aria-live="polite"></p><div class="actions"><button class="action" id="install" hidden></button><button class="action" id="update" hidden></button><button class="action close" id="close"></button></div></section><button class="open" id="open" aria-expanded="false" aria-controls="panel"></button>`;
-  const $s = id => shadow.getElementById(id);
+  function findHeaderInstallButton() {
+    const direct = el('install-open');
+    if (direct) return direct;
+    const frame = document.querySelector('iframe');
+    try {
+      return frame?.contentDocument?.getElementById('install-open') || null;
+    } catch {
+      return null;
+    }
+  }
+
+  function drawHeaderButton() {
+    const btn = findHeaderInstallButton();
+    if (!btn) return;
+    btn.classList.toggle('has-update', pending);
+    const label = btn.querySelector('span');
+    if (label) label.textContent = pending ? '새 버전 있음' : '앱 · 업데이트';
+    btn.title = pending
+      ? '새 버전 업데이트가 준비되었습니다. 눌러서 업데이트 페이지로 이동하세요.'
+      : (detail || '앱 설치 및 업데이트 페이지');
+  }
+
+  function drawUpdatePage() {
+    const verEl = el('install-version');
+    const stateEl = el('install-state');
+    const progEl = el('install-progress');
+    const warnEl = el('install-warning');
+    const applyBtn = el('install-apply');
+    const installBtn = el('install-confirm');
+    const checkBtn = el('install-check');
+    if (!stateEl) return;
+
+    const installedLabel = activeInfo
+      ? `설치된 버전: v${activeInfo.version || '—'} (${activeInfo.release.slice(0, 8)})`
+      : '설치된 오프라인 캐시: 준비 전';
+    const nextInfo = waitingInfo || serverRelease;
+    const serverLabel = nextInfo
+      ? ` · 최신 확인: v${nextInfo.version || '—'} (${nextInfo.release.slice(0, 8)})`
+      : '';
+    if (verEl) verEl.textContent = installedLabel + serverLabel;
+
+    let stateText = detail || '오프라인 준비 상태를 확인하고 있습니다.';
+    let tone = '';
+    if (applying) {
+      stateText = '열린 작업을 이 기기에 저장하고 새 버전을 적용하고 있습니다…';
+      tone = 'warn';
+    } else if (updateNote) {
+      stateText = updateNote;
+      tone = updateNote.includes('보류') || updateNote.includes('실패') ? 'danger' : 'ok';
+    } else if (pending) {
+      stateText = waitingInfo?.version
+        ? `새 버전 v${waitingInfo.version}이 준비되었습니다. 아래 버튼으로 작업을 안전하게 저장한 뒤 바로 적용할 수 있습니다.`
+        : '새 버전 업데이트가 준비되었습니다. 아래 버튼으로 저장 후 적용할 수 있습니다.';
+      tone = 'warn';
+    } else if (checking) {
+      stateText = '서버에서 최신 버전을 확인하고 있습니다…';
+    } else if (registration?.installing) {
+      stateText = '새 버전 파일을 기기에 내려받아 검증하고 있습니다…';
+    } else if (navigator.onLine === false) {
+      stateText = ready
+        ? '오프라인 상태입니다. 기기에 저장된 Pansamurai로 인터넷 없이 모든 기능을 실행할 수 있습니다.'
+        : '오프라인 상태입니다. 인터넷에 한 번 연결해 오프라인 준비를 완료해 주세요.';
+      tone = ready ? 'ok' : 'warn';
+    } else if (ready) {
+      stateText = activeInfo?.version
+        ? `최신 버전(v${activeInfo.version})이 이 기기에 오프라인 실행 준비 완료되어 있습니다.`
+        : '최신 버전이 이 기기에 오프라인 실행 준비 완료되어 있습니다.';
+      tone = 'ok';
+    }
+    stateEl.textContent = stateText;
+    stateEl.dataset.tone = tone;
+
+    if (progEl) progEl.hidden = !(checking || !!registration?.installing || applying);
+    if (warnEl) warnEl.hidden = !pending;
+    if (applyBtn) {
+      applyBtn.hidden = !pending;
+      applyBtn.disabled = applying;
+    }
+    if (installBtn) installBtn.hidden = !installEvent || standalone();
+    if (checkBtn) checkBtn.disabled = checking || applying;
+  }
+
   function draw() {
-    $s('title').textContent = words('앱으로 사용하기', 'Use as an app');
-    $s('open').textContent = pending ? words('새 버전 있음', 'Update available') : words('앱 설치', 'Install app');
-    if (standalone() && !pending && !ready) $s('open').textContent = words('오프라인 준비 상태', 'Offline status');
-    $s('open').hidden = standalone() && !pending && ready;
-    $s('install').hidden = !installEvent || standalone();
-    $s('install').textContent = words('설치하기', 'Install');
-    $s('update').hidden = !pending;
-    $s('update').textContent = words('저장 후 업데이트', 'Update after saving');
-    $s('close').textContent = words('닫기', 'Close');
-    $s('message').textContent = registration?.waiting
-      ? words('열린 작업을 이 기기에 저장하고 업데이트합니다. 저장에 실패하면 업데이트를 보류합니다.', 'Your work will be saved on this device before updating. If saving fails, the update will wait.')
-      : installEvent
-        ? words('이 도구를 독립된 앱 창에서 오프라인으로 열 수 있습니다.', 'Open this tool in its own app window.')
-        : words('브라우저 메뉴의 앱 설치 또는 홈 화면에 추가를 이용해 주세요. iPhone·iPad에서는 공유 메뉴에서 홈 화면에 추가를 선택할 수 있습니다.', 'Use Install app or Add to Home Screen in your browser menu.');
-    $s('status').textContent = updateNote || (pending ? words('업데이트 준비 완료', 'Update ready') : detail);
+    if (isUpdatePage) drawUpdatePage();
+    else drawHeaderButton();
   }
-  function close() { $s('panel').hidden = true; $s('open').setAttribute('aria-expanded', 'false'); $s('open').focus(); }
-  $s('open').addEventListener('click', () => { const open = $s('panel').hidden; $s('panel').hidden = !open; $s('open').setAttribute('aria-expanded', String(open)); if (open) $s('close').focus(); });
-  $s('close').addEventListener('click', close);
-  shadow.addEventListener('keydown', event => { if (event.key === 'Escape') close(); });
-  $s('install').addEventListener('click', async () => {
-    if (!installEvent) return;
-    const event = installEvent;
-    installEvent = null;
-    try { await event.prompt(); await event.userChoice; } catch (_) {}
+
+  async function manualCheck() {
+    if (checking || applying) return;
+    checking = true;
+    updateNote = '';
     draw();
-  });
-  $s('update').addEventListener('click', () => {
-    updateNote = ''; draw();
-    requestSavedUpdate(registration, $s('update'), text => { updateNote = text; draw(); }, () => {
-      updateNote = '작업 저장 완료 · 업데이트 적용 중'; draw();
-      if (document.querySelector('iframe#application,iframe[allowfullscreen]') === null && !window.__yeonyWork) location.reload();
+    try {
+      const [rel] = await Promise.all([
+        fetchServerRelease(),
+        registration ? updatePWA(registration).catch(() => {}) : prepare()
+      ]);
+      if (rel) serverRelease = rel;
+      const reg = registration || await navigator.serviceWorker.getRegistration(scopeHref);
+      if (reg) {
+        if (reg !== registration) changed(reg);
+        await refreshWorkerInfo();
+      }
+      if (!pending && !registration?.installing) {
+        if (navigator.onLine === false) updateNote = '오프라인 상태라 서버 확인을 건너뛰었습니다. 기기 저장본은 바로 실행 가능합니다.';
+        else if (serverRelease && activeInfo && serverRelease.release === activeInfo.release) {
+          updateNote = `이미 최신 버전(v${activeInfo.version || serverRelease.version})을 사용 중입니다.`;
+        } else if (ready) {
+          updateNote = '최신 버전 확인을 마쳤습니다. 오프라인 실행 준비가 완료되어 있습니다.';
+        }
+      }
+    } finally {
+      checking = false;
+      draw();
+    }
+  }
+
+  function bindUpdatePageEvents() {
+    el('install-check')?.addEventListener('click', () => { manualCheck(); });
+    el('install-confirm')?.addEventListener('click', async () => {
+      if (!installEvent) return;
+      const ev = installEvent;
+      installEvent = null;
+      try { await ev.prompt(); await ev.userChoice; } catch {}
+      draw();
     });
-  });
-  window.addEventListener('beforeinstallprompt', event => { event.preventDefault(); installEvent = event; draw(); });
-  window.addEventListener('appinstalled', () => { installEvent = null; $s('panel').hidden = true; draw(); });
-  window.addEventListener('online', draw);
-  window.addEventListener('offline', draw);
-  new MutationObserver(draw).observe(document.documentElement, { attributes: true, attributeFilter: ['lang'] });
-  matchMedia('(display-mode: standalone)').addEventListener?.('change', draw);
+    el('install-apply')?.addEventListener('click', () => {
+      if (!registration?.waiting || applying) return;
+      applying = true;
+      updateNote = '';
+      draw();
+      const applyBtn = el('install-apply');
+      requestSavedUpdate(registration, applyBtn, msg => {
+        applying = false;
+        updateNote = msg;
+        draw();
+      }, () => {
+        applying = false;
+        pending = false;
+        updateNote = '작업 저장 및 새 버전 적용을 완료했습니다. 최신 앱을 여는 중입니다…';
+        draw();
+        const launch = el('update-launch')?.getAttribute('href') || './';
+        setTimeout(() => { location.replace(launch); }, 450);
+      });
+    });
+  }
+
   function prepare() {
-    preparePWA(base, (text, ok) => { detail = text; ready = ok; draw(); }, reg => { if (reg !== registration) changed(reg); });
+    return preparePWA(base, (text, ok) => {
+      detail = text;
+      ready = ok;
+      draw();
+    }, reg => {
+      if (reg !== registration) changed(reg);
+    });
   }
+
+  window.addEventListener('beforeinstallprompt', event => { event.preventDefault(); installEvent = event; draw(); });
+  window.addEventListener('appinstalled', () => { installEvent = null; draw(); });
+  window.addEventListener('online', () => { prepare(); if (isUpdatePage) manualCheck(); else draw(); });
+  window.addEventListener('offline', draw);
+  matchMedia('(display-mode: standalone)').addEventListener?.('change', draw);
+
   function start() {
-    if (document.querySelector('velvitty-pwa')) return;
-    document.body.append(host); draw(); prepare();
-    setInterval(() => { if (!document.hidden && registration) updatePWA(registration).catch(() => {}); }, 5 * 60 * 1000);
-    window.addEventListener('online', prepare);
-    navigator.serviceWorker.addEventListener('controllerchange', () => { prepare(); });
+    if (isUpdatePage) {
+      bindUpdatePageEvents();
+      draw();
+      prepare().finally(() => {
+        fetchServerRelease().then(rel => { if (rel) serverRelease = rel; refreshWorkerInfo(); });
+      });
+    } else {
+      const frame = document.querySelector('iframe');
+      if (frame) frame.addEventListener('load', drawHeaderButton);
+      draw();
+      prepare();
+      setInterval(() => { if (!document.hidden && registration) updatePWA(registration).catch(() => {}); }, 5 * 60 * 1000);
+    }
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      prepare();
+      refreshWorkerInfo();
+    });
   }
-  if (document.readyState !== 'loading') start(); else document.addEventListener('DOMContentLoaded', start, { once: true });
+
+  if (document.readyState !== 'loading') start();
+  else document.addEventListener('DOMContentLoaded', start, { once: true });
 })();

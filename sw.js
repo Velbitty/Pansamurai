@@ -1,9 +1,9 @@
 /* Install bundle. Cache only named application assets, never user requests. */
 'use strict';
-const VERSION = "751da274d11523a9";
-const APP_VERSION = "0.1.3";
+const VERSION = "cb66583708759027";
+const APP_VERSION = "0.1.4";
 const APP = "Pansamurai";
-const FILES = ["OFL.txt","apple-touch-icon.png","index.html","information.html","manifest.webmanifest","offline.html","pansamurai.html","pwa-icon-192.png","pwa-icon-512.png","pwa-icon-maskable.png","pwa.js","update.html"];
+const FILES = ["OFL.txt","apple-touch-icon.png","index.html","information.html","manifest.webmanifest","offline.html","pwa-icon-192.png","pwa-icon-512.png","pwa-icon-maskable.png","pwa.js","update.html"];
 const MODELS = {};
 const SCOPE = self.registration.scope;
 const PREFIX = 'velvitty-pwa:' + APP + ':' + encodeURIComponent(SCOPE) + ':';
@@ -14,7 +14,7 @@ const shellURLs = [...files.keys()];
 const entry = files.has(asset('index.html')) ? 'index.html' : 'studio.html';
 const models = new Map(Object.entries(MODELS).map(([file, meta]) => [asset(file), meta]));
 // Embedded at build time. Only cache the declared static URLs for this scope.
-const ESTIMATES = {"OFL.txt":4418,"apple-touch-icon.png":7458,"index.html":4775021,"information.html":12332,"manifest.webmanifest":804,"offline.html":1653,"pansamurai.html":4755261,"pwa-icon-192.png":11718,"pwa-icon-512.png":48660,"pwa-icon-maskable.png":34681,"pwa.js":19398,"update.html":8603};
+const ESTIMATES = {"OFL.txt":4418,"apple-touch-icon.png":7458,"index.html":4784408,"information.html":12332,"manifest.webmanifest":804,"offline.html":1653,"pwa-icon-192.png":11718,"pwa-icon-512.png":48660,"pwa-icon-maskable.png":34681,"pwa.js":28785,"update.html":9613};
 const MiB = 1024 * 1024;
 const isFull = e => e?.name === 'QuotaExceededError' || e?.code === 'space';
 function spaceError(required, free) {
@@ -33,8 +33,18 @@ async function checkSpace(bytes, entries) {
 }
 function failure(e) {
   if (isFull(e)) return { code: 'space', reason: e.code === 'space' ? e.message : spaceError().message };
-  return { code: e?.code === 'storage' ? 'storage' : 'download',
+  return { code: e?.code === 'storage' ? 'storage' : e?.code === 'mismatch' ? 'mismatch' : 'download',
     reason: (e?.message || '오프라인 저장에 실패했습니다.').slice(0, 160) };
+}
+async function notifyClients(type, extra = {}) {
+  try {
+    const windows = await self.clients.matchAll({ includeUncontrolled: true, type: 'window' });
+    for (const client of windows) {
+      if (client.url.startsWith(SCOPE) || new URL(client.url).pathname === '/') {
+        client.postMessage({ type, scope: SCOPE, version: APP_VERSION, release: VERSION, ...extra });
+      }
+    }
+  } catch {}
 }
 async function retry(task, attempts = 3) {
   for (let n = 0; ; n++) {
@@ -56,10 +66,12 @@ async function timed(task) {
   try { return await task(controller.signal, reset); }
   finally { clearTimeout(timer); }
 }
-async function saveAsset(cache, url) {
-  await retry(() => timed(async signal => {
+async function saveAsset(cache, url, onChunk) {
+  await retry(() => timed(async (signal, reset) => {
     const path = new URL(url).pathname;
-    const r = await fetch(url, { cache: 'reload', credentials: 'same-origin', signal });
+    const reqUrl = new URL(url);
+    if (VERSION) reqUrl.searchParams.set('build', VERSION);
+    const r = await fetch(reqUrl.href, { cache: 'no-store', credentials: 'same-origin', signal });
     if (r.status !== 200 || r.headers.get('cf-mitigated') === 'challenge') throw Error(path + ' · HTTP ' + r.status);
     if (r.redirected) {
       const end = new URL(r.url);
@@ -70,11 +82,34 @@ async function saveAsset(cache, url) {
     const type = r.headers.get('Content-Type') || '';
     if (/\.html$|\/$/.test(path) && type && !/text\/html|application\/(?:octet-stream|xhtml\+xml)/i.test(type)) throw Error(path + ' · HTML 형식 오류');
     if (!/\.html$|\/$/.test(path) && /text\/html/i.test(type)) throw Error(path + ' · 파일 형식 오류');
-    const data = await r.blob();
-    if (!data.size) throw Error(path + ' · 빈 응답');
+
+    let bodyData;
+    if (onChunk && r.body && typeof r.body.getReader === 'function' && typeof Blob === 'function') {
+      const reader = r.body.getReader();
+      const chunks = [];
+      let loaded = 0;
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value) {
+          chunks.push(value);
+          loaded += value.byteLength;
+          reset();
+          onChunk(loaded);
+        }
+      }
+      if (!loaded) throw Error(path + ' · 빈 응답');
+      bodyData = new Blob(chunks, { type: type || undefined });
+    } else {
+      const data = await r.blob();
+      if (!data.size) throw Error(path + ' · 빈 응답');
+      if (onChunk) onChunk(data.size);
+      bodyData = data;
+    }
+
     const headers = new Headers(r.headers);
     for (const key of ['content-encoding', 'content-length', 'transfer-encoding', 'vary', 'set-cookie']) headers.delete(key);
-    await cache.put(url, new Response(data, { headers }));
+    await cache.put(url, new Response(bodyData, { headers }));
     if (!await cache.match(url)) throw Error(path + ' · 저장 확인 실패');
   }));
 }
@@ -83,29 +118,75 @@ function bundle() {
   if (!filling) filling = (async () => {
     const cache = await caches.open(SHELL);
     const missing = [];
-    for (const url of shellURLs) if (!await cache.match(url)) missing.push(url);
+    const totalFiles = shellURLs.length;
+    const totalBytes = shellURLs.reduce((sum, url) => sum + (ESTIMATES[url.slice(SCOPE.length)] || 65536), 0);
+    let completed = 0;
+    let loadedBase = 0;
+    for (const url of shellURLs) {
+      if (await cache.match(url)) {
+        completed++;
+        loadedBase += (ESTIMATES[url.slice(SCOPE.length)] || 65536);
+      } else {
+        missing.push(url);
+      }
+    }
     const bytes = missing.reduce((sum, url) => sum + (ESTIMATES[url.slice(SCOPE.length)] || 65536), 0);
     await checkSpace(bytes, missing.length);
-    for (let i = 0; i < missing.length; i += 3) {
-      const group = await Promise.allSettled(missing.slice(i, i + 3).map(url => saveAsset(cache, url)));
-      const error = group.find(result => result.status === 'rejected');
-      if (error) throw error.reason;
+    if (missing.length) {
+      await notifyClients('PANSAMURAI_PROGRESS', {
+        completed,
+        total: totalFiles,
+        loadedBytes: loadedBase,
+        totalBytes,
+        name: missing[0].slice(SCOPE.length)
+      });
+    }
+    let lastEmit = 0;
+    for (const url of missing) {
+      const relName = url.slice(SCOPE.length);
+      const est = ESTIMATES[relName] || 65536;
+      await saveAsset(cache, url, fileBytes => {
+        const now = Date.now();
+        if (now - lastEmit >= 110) {
+          lastEmit = now;
+          const clamped = Math.min(est, fileBytes);
+          notifyClients('PANSAMURAI_PROGRESS', {
+            completed,
+            total: totalFiles,
+            loadedBytes: Math.min(totalBytes, loadedBase + clamped),
+            totalBytes,
+            name: relName
+          });
+        }
+      });
+      completed++;
+      loadedBase = Math.min(totalBytes, loadedBase + est);
+      lastEmit = Date.now();
+      await notifyClients('PANSAMURAI_PROGRESS', {
+        completed,
+        total: totalFiles,
+        loadedBytes: loadedBase,
+        totalBytes,
+        name: relName
+      });
     }
   })().finally(() => { filling = null; });
   return filling;
 }
 async function installShell() {
+  const pinned = self.location?.href ? new URL(self.location.href).searchParams.get('release') : '';
+  if (pinned && pinned !== VERSION) {
+    const err = Object.assign(Error('서버 CDN에 이전 서비스 워커가 남아 있습니다. 잠시 후 다시 시도해 주세요.'), { code: 'mismatch' });
+    await notifyClients('PANSAMURAI_FAILED', failure(err));
+    throw err;
+  }
   const fresh = !(await caches.keys()).includes(SHELL);
   try { await bundle(); }
   catch (error) {
     if (fresh) try { await caches.delete(SHELL); } catch {}
-    try {
-      const windows = await self.clients.matchAll({ includeUncontrolled: true, type: 'window' });
-      for (const client of windows) {
-        if (client.url.startsWith(SCOPE) || new URL(client.url).pathname === '/')
-          client.postMessage({ type: 'YEONY_STORAGE_ERROR', scope: SCOPE, ...failure(error) });
-      }
-    } catch {}
+    const info = failure(error);
+    await notifyClients('YEONY_STORAGE_ERROR', info);
+    await notifyClients('PANSAMURAI_FAILED', info);
     throw error;
   }
 }
@@ -147,6 +228,13 @@ self.addEventListener('fetch', event => {
   if (files.has(key + '.html')) key += '.html';
   if (!files.has(key) && !models.has(key)) return;
   event.respondWith((async () => {
+    // 전용 업데이트 페이지(update.html)는 온라인 시 최신 네트워크 우선, 오프라인 시 캐시 폴백
+    if (key === asset('update.html') && self.navigator?.onLine !== false) {
+      try {
+        const fresh = await fetch(req, { cache: 'no-cache' });
+        if (fresh?.ok) return fresh;
+      } catch {}
+    }
     let result;
     try { result = await caches.match(key, { cacheName: SHELL }); } catch {}
     if (!result) return fetch(req);

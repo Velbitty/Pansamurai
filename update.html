@@ -37,7 +37,7 @@
   --hl:#cfc9b6;--hl-ink:#14171b;--hl-rule:#8f8977;--focus:#cfc9b6;--ok:#62c39a;--warn:#e5a957;--danger:#f08282;
   color-scheme:dark;
 }
-*{box-sizing:border-box}
+*,*::before,*::after{box-sizing:border-box}
 body{
   margin:0;min-height:100svh;background:var(--paper);color:var(--ink);
   display:grid;place-items:center;padding:24px 16px;
@@ -75,7 +75,23 @@ h2{margin:0 0 10px;font-size:16.5px;letter-spacing:-.02em}
 #install-state[data-tone="ok"]{border-left-color:var(--ok)}
 #install-state[data-tone="warn"]{border-left-color:var(--warn)}
 #install-state[data-tone="danger"]{border-left-color:var(--danger)}
-progress{width:100%;height:10px;margin:4px 0 14px;accent-color:var(--ink)}
+.progress-wrap{
+  margin:0 0 14px;padding:12px 14px;border-radius:12px;
+  background:var(--paper);border:1px solid var(--rule-soft);
+}
+.progress-head{
+  display:flex;justify-content:space-between;align-items:baseline;gap:10px;
+  font-size:13px;font-weight:700;color:var(--ink);margin-bottom:8px;
+  font-variant-numeric:tabular-nums;
+}
+.progress-head small{color:var(--pencil);font-weight:600}
+progress{
+  display:block;width:100%;height:11px;border:0;border-radius:999px;
+  background:var(--rule-soft);overflow:hidden;appearance:none;-webkit-appearance:none;
+}
+progress::-webkit-progress-bar{background:var(--rule-soft);border-radius:999px}
+progress::-webkit-progress-value{background:var(--ink);border-radius:999px;transition:width .18s ease}
+progress::-moz-progress-bar{background:var(--ink);border-radius:999px}
 .warn-box{
   margin:0 0 14px;padding:12px 14px;border-radius:11px;
   background:var(--hl);color:var(--hl-ink);border:1px solid var(--hl-rule);
@@ -122,10 +138,16 @@ footer{color:var(--pencil);font-size:13px;line-height:1.6;padding:2px 4px}
     <h1 id="update-heading">앱 설치 및 업데이트</h1>
     <p id="install-version" class="ver-line">설치된 버전 정보를 불러오는 중입니다…</p>
     <p id="install-state" role="status" aria-live="polite">오프라인 준비 상태와 최신 버전을 확인하고 있습니다.</p>
-    <progress id="install-progress" aria-label="오프라인 앱 준비 상태" hidden></progress>
+    <div id="install-progress-wrap" class="progress-wrap" hidden>
+      <div class="progress-head">
+        <span id="install-progress-label">업데이트 진행 중…</span>
+        <small id="install-progress-text">0%</small>
+      </div>
+      <progress id="install-progress" max="100" value="0" aria-label="업데이트 진행률"></progress>
+    </div>
     <p id="install-warning" class="warn-box" role="alert" tabindex="-1" hidden>열린 Pansamurai 창의 사건과 초안은 이 기기에 안전하게 자동 저장된 뒤 새 버전으로 전환됩니다. 저장 완료를 확인하지 못하면 업데이트를 보류합니다.</p>
     <div class="controls">
-      <button id="install-apply" class="btn primary" type="button" hidden>저장 후 새 버전 적용</button>
+      <button id="install-apply" class="btn primary" type="button" hidden>업데이트 하기</button>
       <button id="install-confirm" class="btn main" type="button" hidden>앱 설치하기</button>
       <button id="install-check" class="btn" type="button">업데이트 확인</button>
       <a id="update-launch" class="btn main" href="./index.html">앱 열기</a>

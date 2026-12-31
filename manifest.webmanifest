@@ -1,0 +1,32 @@
+{
+  "id": "./",
+  "name": "Pansamurai",
+  "short_name": "Pansamurai",
+  "description": "자연어로 법률 사안을 입력하면 9단계 변호사 검토 로그를 출력하고 14종 법률 문서를 오프라인으로 작성·PDF 저장하는 앱",
+  "lang": "ko",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f2f4ef",
+  "theme_color": "#f2f4ef",
+  "icons": [
+    {
+      "src": "./pwa-icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./pwa-icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./pwa-icon-maskable.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

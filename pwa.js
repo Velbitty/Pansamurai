@@ -8,12 +8,17 @@
   const swBaseHref = new URL('sw.js', base).href;
   const el = id => document.getElementById(id);
   const isUpdatePage = !!el('update-center');
-  const standalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+  const standalone = () => matchMedia('(display-mode: standalone)').matches
+    || matchMedia('(display-mode: window-controls-overlay)').matches
+    || navigator.standalone === true;
 
   let installEvent = null;
+  let appInstalled = false;
+  let installHintText = '';
   let registration = null;
   let activeInfo = null;
   let waitingInfo = null;
+  let workerInfoChecked = false;
   let serverRelease = null;
   let ready = false;
   let detail = '';
@@ -25,6 +30,7 @@
   let applying = false;
   let progressInfo = null; // { pct, label, text }
 
+  const isInstalled = () => !installEvent && (standalone() || appInstalled);
   const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
   function compareVersions(a, b) {
@@ -42,6 +48,7 @@
 
   function hasServerUpdate() {
     if (!serverRelease?.release) return false;
+    if (!workerInfoChecked || !registration?.active) return false;
     if (activeInfo?.release && serverRelease.release === activeInfo.release) return false;
     if (activeInfo?.version && serverRelease.version && compareVersions(serverRelease.version, activeInfo.version) < 0) return false;
     return true;
@@ -130,18 +137,19 @@
     ]);
     activeInfo = act;
     waitingInfo = wait;
+    workerInfoChecked = !!registration.active;
     pending = !!registration.waiting && !!registration.active;
     draw();
   }
 
   async function fetchServerRelease() {
-    if (!isUpdatePage || navigator.onLine === false) return null;
+    if (navigator.onLine === false) return null;
     const url = new URL('pwa-release.json', base);
     url.searchParams.set('check', Date.now().toString(36));
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), 15000);
     try {
-      const res = await fetch(url, { cache: 'no-store', credentials: 'omit', signal: ctrl.signal });
+      const res = await fetch(url, { cache: 'no-store', credentials: 'same-origin', signal: ctrl.signal });
       if (!res.ok) return null;
       const data = await res.json();
       const rev = data?.release || data?.revision || '';
@@ -376,54 +384,63 @@
     return job.done;
   }
 
-  function findHeaderInstallButton() {
-    const direct = el('install-open');
-    if (direct) return direct;
+  function getAppDoc() {
+    if (el('install-open')) return document;
     const frame = document.querySelector('iframe');
     try {
-      return frame?.contentDocument?.getElementById('install-open') || null;
+      const doc = frame?.contentDocument;
+      return doc?.getElementById('install-open') ? doc : null;
     } catch {
       return null;
     }
   }
 
-  function drawHeaderButton() {
-    const btn = findHeaderInstallButton();
-    if (!btn) return;
-    const hasNew = pending || hasServerUpdate();
-    btn.classList.toggle('has-update', hasNew);
-    const label = btn.querySelector('span');
-    if (label) label.textContent = hasNew ? '새 버전 있음' : '앱 · 업데이트';
-    btn.title = hasNew
-      ? '새 버전 업데이트가 준비되었습니다. 눌러서 업데이트 페이지로 이동하세요.'
-      : (detail || '앱 설치 및 업데이트 페이지');
+  function getPageVersion() {
+    return getAppDoc()?.querySelector('meta[name="pansamurai-version"]')?.content?.trim() || '';
   }
 
-  function drawUpdatePage() {
-    const verEl = el('install-version');
-    const stateEl = el('install-state');
-    const progWrap = el('install-progress-wrap');
-    const progEl = el('install-progress');
-    const progLab = el('install-progress-label');
-    const progText = el('install-progress-text');
-    const warnEl = el('install-warning');
-    const applyBtn = el('install-apply');
-    const installBtn = el('install-confirm');
-    const checkBtn = el('install-check');
-    if (!stateEl) return;
+  function buildInstallGuideText() {
+    const ua = navigator.userAgent || '';
+    const isIOS = /iPhone|iPad|iPod/i.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    const isSafari = /Safari/i.test(ua) && !/Chrome|Chromium|CriOS|Edg|OPR|Firefox|FxiOS/i.test(ua);
+    const isFirefox = /Firefox|FxiOS/i.test(ua);
+    if (isIOS) {
+      return 'iPhone · iPad에서는 Safari 하단(또는 상단)의 공유 버튼(□↑)을 누른 뒤 "홈 화면에 추가"를 선택하면 앱으로 설치됩니다.';
+    }
+    if (isSafari) {
+      return 'Mac Safari에서는 상단 메뉴의 "파일 → Dock에 추가" 또는 공유 버튼에서 "Dock에 추가"를 선택하면 독립 앱으로 설치됩니다.';
+    }
+    if (isFirefox) {
+      return '현재 브라우저에서는 자동 앱 설치 창을 지원하지 않습니다. Chrome, Edge 또는 Safari에서 열면 앱으로 바로 설치할 수 있습니다.';
+    }
+    return '브라우저 주소창 오른쪽의 설치 아이콘 또는 브라우저 메뉴(⋮)의 "앱 설치 / 홈 화면에 추가"를 선택해 설치해 주세요. (이미 설치되어 있다면 기기 앱 목록이나 홈 화면에서 바로 실행할 수 있습니다.)';
+  }
+
+  function computeViewState() {
+    const installed = isInstalled();
+    const newAvailable = pending || hasServerUpdate();
+    const targetVer = serverRelease?.version || waitingInfo?.version || '';
+    const busy = checking || downloading || applying;
+    const nextInfo = (isWaitingTargetRelease() ? waitingInfo : null) || serverRelease || waitingInfo;
 
     const installedLabel = activeInfo
       ? `설치된 버전: v${activeInfo.version || '—'} (${activeInfo.release.slice(0, 8)})`
-      : '설치된 오프라인 캐시: 준비 중';
-    const nextInfo = (isWaitingTargetRelease() ? waitingInfo : null) || serverRelease || waitingInfo;
+      : (registration?.active && workerInfoChecked ? '설치된 버전: 이전 오프라인 캐시' : '설치된 오프라인 캐시: 준비 중');
     const serverLabel = nextInfo
       ? ` · 최신 확인: v${nextInfo.version || '—'} (${nextInfo.release.slice(0, 8)})`
       : '';
-    if (verEl) verEl.textContent = installedLabel + serverLabel;
-
-    const newAvailable = pending || hasServerUpdate();
-    const targetVer = (serverRelease?.version || waitingInfo?.version || '');
-    const busy = checking || downloading || applying;
+    const pageVer = getPageVersion();
+    let modalVersionLine = installedLabel + serverLabel;
+    if (pageVer) {
+      const serverVer = nextInfo?.version || '';
+      if (serverVer) {
+        modalVersionLine = activeInfo?.version && activeInfo.version !== pageVer
+          ? `이 창 v${pageVer} · 오프라인 v${activeInfo.version} · 서버 v${serverVer}`
+          : `이 창 v${pageVer} · 서버 v${serverVer}`;
+      } else {
+        modalVersionLine = `이 창 v${pageVer}`;
+      }
+    }
 
     let stateText = detail || '오프라인 준비 상태를 확인하고 있습니다.';
     let tone = '';
@@ -450,34 +467,208 @@
         : '오프라인 상태입니다. 인터넷에 한 번 연결해 오프라인 준비를 완료해 주세요.';
       tone = ready ? 'ok' : 'warn';
     } else if (ready) {
-      stateText = activeInfo?.version
-        ? `최신 버전(v${activeInfo.version})이 이 기기에 오프라인 실행 준비 완료되어 있습니다.`
+      const readyVer = activeInfo?.version || pageVer;
+      stateText = readyVer
+        ? `최신 버전(v${readyVer})이 이 기기에 오프라인 실행 준비 완료되어 있습니다.`
         : '최신 버전이 이 기기에 오프라인 실행 준비 완료되어 있습니다.';
       tone = 'ok';
     }
-    stateEl.textContent = stateText;
-    stateEl.dataset.tone = tone;
 
     const showProgress = !!(progressInfo || checking || downloading || applying || registration?.installing);
-    if (progWrap) progWrap.hidden = !showProgress;
-    if (showProgress && progEl) {
-      const pct = Number.isFinite(progressInfo?.pct) ? progressInfo.pct : (checking ? 35 : applying ? 92 : 15);
+    const pct = Number.isFinite(progressInfo?.pct) ? progressInfo.pct : (checking ? 35 : applying ? 92 : 15);
+    const progLabel = progressInfo?.label || (checking ? '서버 버전 확인 중…' : applying ? '새 버전 활성화 중…' : '업데이트 준비 중…');
+    const progText = progressInfo?.text || `${pct}%`;
+    const applyLabel = downloading
+      ? '업데이트 받는 중…'
+      : applying
+        ? '새 버전 적용 중…'
+        : (targetVer ? `업데이트 하기 (v${targetVer})` : '업데이트 하기');
+
+    return {
+      installed, newAvailable, targetVer, busy,
+      versionLine: installedLabel + serverLabel,
+      modalVersionLine,
+      stateText, tone,
+      showProgress, pct, progLabel, progText, applyLabel
+    };
+  }
+
+  async function handleInstallClick() {
+    if (checking || downloading || applying) return;
+    if (!installEvent) {
+      installHintText = buildInstallGuideText();
+      draw();
+      return;
+    }
+    const ev = installEvent;
+    installEvent = null;
+    installHintText = '';
+    try {
+      await ev.prompt();
+      const choice = await ev.userChoice;
+      if (choice?.outcome === 'accepted') {
+        appInstalled = true;
+        updateNote = '앱 설치를 시작했습니다. 설치가 끝나면 홈 화면이나 앱 목록에서 바로 실행할 수 있습니다.';
+        updateTone = 'ok';
+      } else {
+        installHintText = '설치 창을 닫으셨습니다. 다시 설치하려면 브라우저 주소창의 설치 아이콘을 사용하거나 잠시 후 다시 시도해 주세요.';
+      }
+    } catch {
+      installHintText = buildInstallGuideText();
+    }
+    draw();
+  }
+
+  function drawInstallModal() {
+    const appDoc = getAppDoc();
+    const dlg = appDoc?.getElementById('install-dialog');
+    if (!dlg) return;
+    const s = computeViewState();
+
+    const headingEl = appDoc.getElementById('install-heading');
+    const verEl = appDoc.getElementById('modal-install-version');
+    const stateEl = appDoc.getElementById('modal-install-state');
+    const progWrap = appDoc.getElementById('modal-install-progress-wrap');
+    const progEl = appDoc.getElementById('modal-install-progress');
+    const progLab = appDoc.getElementById('modal-install-progress-label');
+    const progText = appDoc.getElementById('modal-install-progress-text');
+    const warnEl = appDoc.getElementById('modal-install-warning');
+    const applyBtn = appDoc.getElementById('modal-install-apply');
+    const installBtn = appDoc.getElementById('modal-install-confirm');
+    const checkBtn = appDoc.getElementById('modal-install-check');
+    const hintEl = appDoc.getElementById('modal-install-hint');
+
+    if (headingEl) {
+      headingEl.textContent = s.newAvailable
+        ? 'Pansamurai · 업데이트'
+        : s.installed
+          ? 'Pansamurai · 앱 정보'
+          : 'Pansamurai · 앱 설치';
+    }
+    if (verEl) verEl.textContent = s.modalVersionLine;
+    if (stateEl) {
+      stateEl.textContent = s.stateText;
+      stateEl.dataset.tone = s.tone;
+    }
+    if (progWrap) progWrap.hidden = !s.showProgress;
+    if (s.showProgress && progEl) {
       progEl.max = 100;
-      progEl.value = pct;
-      if (progLab) progLab.textContent = progressInfo?.label || (checking ? '서버 버전 확인 중…' : applying ? '새 버전 활성화 중…' : '업데이트 준비 중…');
-      if (progText) progText.textContent = progressInfo?.text || `${pct}%`;
+      progEl.value = s.pct;
+      if (progLab) progLab.textContent = s.progLabel;
+      if (progText) progText.textContent = s.progText;
+    }
+    if (warnEl) warnEl.hidden = !s.newAvailable;
+    if (applyBtn) {
+      applyBtn.hidden = !s.newAvailable;
+      applyBtn.disabled = s.busy;
+      applyBtn.textContent = s.applyLabel;
+    }
+    if (installBtn) {
+      installBtn.hidden = s.installed || s.newAvailable;
+      installBtn.disabled = s.busy;
+    }
+    if (checkBtn) checkBtn.disabled = s.busy;
+    if (hintEl) {
+      hintEl.hidden = !installHintText;
+      hintEl.textContent = installHintText;
+    }
+  }
+
+  function openInstallModal() {
+    const appDoc = getAppDoc();
+    const dlg = appDoc?.getElementById('install-dialog');
+    if (!dlg) {
+      const href = appDoc?.getElementById('install-open')?.getAttribute('href') || './update.html';
+      location.href = href;
+      return;
+    }
+    if (!dlg.dataset.pwaBound) {
+      dlg.dataset.pwaBound = '1';
+      appDoc.getElementById('modal-install-check')?.addEventListener('click', () => { manualCheck(); });
+      appDoc.getElementById('modal-install-confirm')?.addEventListener('click', () => { handleInstallClick(); });
+      appDoc.getElementById('modal-install-apply')?.addEventListener('click', () => { runUpdateFlow(); });
+    }
+    installHintText = '';
+    drawInstallModal();
+    if (!dlg.open) dlg.showModal();
+    if (!checking && !downloading && !applying && navigator.onLine !== false) {
+      fetchServerRelease().then(rel => {
+        if (rel) serverRelease = rel;
+        return refreshWorkerInfo();
+      });
+    }
+  }
+
+  function drawHeaderButton() {
+    const appDoc = getAppDoc();
+    const btn = appDoc?.getElementById('install-open');
+    if (!btn) return;
+    if (!btn.dataset.pwaModalBound) {
+      btn.dataset.pwaModalBound = '1';
+      btn.addEventListener('click', e => {
+        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+        e.preventDefault();
+        openInstallModal();
+      });
+    }
+    const hasNew = pending || hasServerUpdate();
+    const installed = isInstalled();
+    const labelText = hasNew ? '업데이트' : (installed ? '앱 정보' : '앱 설치');
+    btn.classList.toggle('has-update', hasNew);
+    btn.setAttribute('aria-label', labelText);
+    const label = btn.querySelector('span');
+    if (label) label.textContent = labelText;
+    btn.title = hasNew
+      ? '새 버전 업데이트가 준비되었습니다. 눌러서 설치·업데이트 창을 여세요.'
+      : (installed ? '앱 정보 및 업데이트 확인' : (detail || '앱 설치 및 업데이트'));
+
+    if (appDoc.getElementById('install-dialog')?.open) drawInstallModal();
+  }
+
+  function drawUpdatePage() {
+    const verEl = el('install-version');
+    const stateEl = el('install-state');
+    const progWrap = el('install-progress-wrap');
+    const progEl = el('install-progress');
+    const progLab = el('install-progress-label');
+    const progText = el('install-progress-text');
+    const warnEl = el('install-warning');
+    const applyBtn = el('install-apply');
+    const installBtn = el('install-confirm');
+    const checkBtn = el('install-check');
+    const launchBtn = el('update-launch');
+    const hintEl = el('install-hint');
+    if (!stateEl) return;
+
+    const s = computeViewState();
+    if (verEl) verEl.textContent = s.versionLine;
+    stateEl.textContent = s.stateText;
+    stateEl.dataset.tone = s.tone;
+
+    if (progWrap) progWrap.hidden = !s.showProgress;
+    if (s.showProgress && progEl) {
+      progEl.max = 100;
+      progEl.value = s.pct;
+      if (progLab) progLab.textContent = s.progLabel;
+      if (progText) progText.textContent = s.progText;
     }
 
-    if (warnEl) warnEl.hidden = !newAvailable;
+    if (warnEl) warnEl.hidden = !s.newAvailable;
     if (applyBtn) {
-      applyBtn.hidden = !newAvailable;
-      applyBtn.disabled = busy;
-      if (downloading) applyBtn.textContent = '업데이트 받는 중…';
-      else if (applying) applyBtn.textContent = '새 버전 적용 중…';
-      else applyBtn.textContent = targetVer ? `업데이트 하기 (v${targetVer})` : '업데이트 하기';
+      applyBtn.hidden = !s.newAvailable;
+      applyBtn.disabled = s.busy;
+      applyBtn.textContent = s.applyLabel;
     }
-    if (installBtn) installBtn.hidden = !installEvent || standalone();
-    if (checkBtn) checkBtn.disabled = busy;
+    if (installBtn) {
+      installBtn.hidden = s.installed || s.newAvailable;
+      installBtn.disabled = s.busy;
+    }
+    if (checkBtn) checkBtn.disabled = s.busy;
+    if (launchBtn) launchBtn.hidden = !s.installed || s.newAvailable || s.busy;
+    if (hintEl) {
+      hintEl.hidden = !installHintText;
+      hintEl.textContent = installHintText;
+    }
   }
 
   function draw() {
@@ -488,6 +679,7 @@
   async function manualCheck() {
     if (checking || downloading || applying) return;
     checking = true;
+    installHintText = '';
     updateNote = '';
     updateTone = '';
     progressInfo = { pct: 25, label: '서버 최신 버전 확인 중…', text: '25%' };
@@ -575,8 +767,18 @@
     });
   }
 
+  function finishUpdateReload() {
+    if (isUpdatePage) {
+      const launch = el('update-launch')?.getAttribute('href') || './';
+      setTimeout(() => { location.replace(launch); }, 450);
+    } else {
+      setTimeout(() => { location.reload(); }, 450);
+    }
+  }
+
   async function runUpdateFlow() {
     if (checking || downloading || applying) return;
+    installHintText = '';
     updateNote = '';
     updateTone = '';
     try {
@@ -630,8 +832,7 @@
           updateNote = `새 버전 v${activeInfo.version} 적용을 완료했습니다. 최신 앱을 여는 중입니다…`;
           updateTone = 'ok';
           draw();
-          const launch = el('update-launch')?.getAttribute('href') || './';
-          setTimeout(() => { location.replace(launch); }, 450);
+          finishUpdateReload();
           return;
         }
         throw Error('새 서비스 워커 준비가 아직 완료되지 않았습니다. 잠시 후 다시 눌러 주세요.');
@@ -648,8 +849,7 @@
       updateNote = `새 버전${targetVer ? ' v' + targetVer : ''} 적용을 완료했습니다. 최신 앱을 여는 중입니다…`;
       updateTone = 'ok';
       draw();
-      const launch = el('update-launch')?.getAttribute('href') || './';
-      setTimeout(() => { location.replace(launch); }, 450);
+      finishUpdateReload();
     } catch (err) {
       downloading = false;
       applying = false;
@@ -662,14 +862,21 @@
 
   function bindUpdatePageEvents() {
     el('install-check')?.addEventListener('click', () => { manualCheck(); });
-    el('install-confirm')?.addEventListener('click', async () => {
-      if (!installEvent) return;
-      const ev = installEvent;
-      installEvent = null;
-      try { await ev.prompt(); await ev.userChoice; } catch {}
-      draw();
-    });
+    el('install-confirm')?.addEventListener('click', () => { handleInstallClick(); });
     el('install-apply')?.addEventListener('click', () => { runUpdateFlow(); });
+  }
+
+  function detectInstalledApps() {
+    if (standalone()) {
+      appInstalled = true;
+      return;
+    }
+    navigator.getInstalledRelatedApps?.().then(apps => {
+      if (Array.isArray(apps) && apps.length) {
+        appInstalled = true;
+        draw();
+      }
+    }).catch(() => {});
   }
 
   function prepare() {
@@ -682,13 +889,28 @@
     });
   }
 
-  window.addEventListener('beforeinstallprompt', event => { event.preventDefault(); installEvent = event; draw(); });
-  window.addEventListener('appinstalled', () => { installEvent = null; draw(); });
+  window.addEventListener('beforeinstallprompt', event => {
+    event.preventDefault();
+    installEvent = event;
+    appInstalled = false;
+    installHintText = '';
+    draw();
+  });
+  window.addEventListener('appinstalled', () => {
+    installEvent = null;
+    appInstalled = true;
+    installHintText = '';
+    updateNote = '앱 설치가 완료되었습니다. 홈 화면이나 앱 목록에서 바로 실행할 수 있습니다.';
+    updateTone = 'ok';
+    draw();
+  });
   window.addEventListener('online', () => { prepare(); if (isUpdatePage) manualCheck(); else draw(); });
   window.addEventListener('offline', draw);
   matchMedia('(display-mode: standalone)').addEventListener?.('change', draw);
+  matchMedia('(display-mode: window-controls-overlay)').addEventListener?.('change', draw);
 
   function start() {
+    detectInstalledApps();
     if (isUpdatePage) {
       bindUpdatePageEvents();
       draw();
@@ -702,8 +924,21 @@
       const frame = document.querySelector('iframe');
       if (frame) frame.addEventListener('load', drawHeaderButton);
       draw();
-      prepare();
-      setInterval(() => { if (!document.hidden && registration) updatePWA(registration).catch(() => {}); }, 5 * 60 * 1000);
+      prepare().finally(() => {
+        fetchServerRelease().then(rel => {
+          if (rel) serverRelease = rel;
+          return refreshWorkerInfo();
+        });
+      });
+      setInterval(() => {
+        if (!document.hidden && registration) {
+          updatePWA(registration).catch(() => {});
+          fetchServerRelease().then(rel => {
+            if (rel) serverRelease = rel;
+            return refreshWorkerInfo();
+          });
+        }
+      }, 5 * 60 * 1000);
     }
     navigator.serviceWorker.addEventListener('controllerchange', () => {
       prepare();

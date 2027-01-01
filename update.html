@@ -67,6 +67,7 @@ header{
 h1{margin:0 0 8px;font-size:23px;letter-spacing:-.03em;line-height:1.3}
 h2{margin:0 0 10px;font-size:16.5px;letter-spacing:-.02em}
 .ver-line{
+  display:flex;flex-wrap:wrap;gap:2px 14px;align-items:baseline;
   margin:0 0 12px;font-size:13.8px;color:var(--pencil);font-variant-numeric:tabular-nums;
 }
 #install-state{
@@ -77,12 +78,18 @@ h2{margin:0 0 10px;font-size:16.5px;letter-spacing:-.02em}
 #install-state[data-tone="ok"]{border-left-color:var(--ok)}
 #install-state[data-tone="warn"]{border-left-color:var(--warn)}
 #install-state[data-tone="danger"]{border-left-color:var(--danger)}
+#install-size{
+  display:flex;align-items:baseline;flex-wrap:wrap;justify-content:space-between;gap:3px 12px;
+  margin:0 2px 14px;font-size:14px;font-weight:650;font-variant-numeric:tabular-nums;
+}
+#install-size strong{color:var(--ink);font-size:19px;line-height:1.4;white-space:nowrap}
+#install-size small{width:100%;color:var(--pencil);font-size:13px;font-weight:450}
 .progress-wrap{
   margin:0 0 14px;padding:12px 14px;border-radius:12px;
   background:var(--paper);border:1px solid var(--rule-soft);
 }
 .progress-head{
-  display:flex;justify-content:space-between;align-items:baseline;gap:10px;
+  display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:4px 10px;
   font-size:13px;font-weight:700;color:var(--ink);margin-bottom:8px;
   font-variant-numeric:tabular-nums;
 }
@@ -124,6 +131,25 @@ progress::-moz-progress-bar{background:var(--ink);border-radius:999px}
 .guide b{color:var(--ink)}
 footer{color:var(--pencil);font-size:13px;line-height:1.6;padding:2px 4px}
 [hidden]{display:none!important}
+@media(max-width:460px){
+  body{padding-inline:max(13px,env(safe-area-inset-left)) max(13px,env(safe-area-inset-right))}
+  header{gap:7px}
+  .brand{gap:5px;font-size:18px}
+  .brand svg{width:25px;height:25px}
+  .badge{font-size:11px;padding:2px 6px}
+  .btn{font-size:14px;padding-inline:10px}
+  #update-back{min-height:39px;padding-inline:9px;font-size:13px}
+  .controls .btn{flex:1 0 auto}
+  .card{padding:18px}
+  .ver-line{flex-direction:column;gap:1px;font-size:13.5px}
+  h1{font-size:21px}
+}
+@media(max-width:376px){
+  .brand{display:grid;grid-template-columns:auto 1fr;row-gap:3px}
+  .badge{grid-column:1/-1;justify-self:start}
+  .controls{gap:7px}
+  .controls .btn{padding-inline:8px}
+}
 </style>
 </head>
 <body>
@@ -143,8 +169,11 @@ footer{color:var(--pencil);font-size:13px;line-height:1.6;padding:2px 4px}
 
   <section class="card" aria-labelledby="update-heading">
     <h1 id="update-heading">앱 설치 및 업데이트</h1>
-    <p id="install-version" class="ver-line">설치된 버전 정보를 불러오는 중입니다…</p>
+    <p id="install-version" class="ver-line"><span id="install-local">기기 저장 버전을 확인하고 있습니다.</span><span id="install-server" hidden></span></p>
     <p id="install-state" role="status" aria-live="polite">오프라인 준비 상태와 최신 버전을 확인하고 있습니다.</p>
+    <div id="install-size" aria-live="polite" aria-atomic="true" hidden>
+      <span></span><strong></strong><small></small>
+    </div>
     <div id="install-progress-wrap" class="progress-wrap" hidden>
       <div class="progress-head">
         <span id="install-progress-label">업데이트 진행 중…</span>
@@ -154,6 +183,7 @@ footer{color:var(--pencil);font-size:13px;line-height:1.6;padding:2px 4px}
     </div>
     <p id="install-warning" class="warn-box" role="alert" tabindex="-1" hidden>열린 Pansamurai 창의 사건과 초안은 이 기기에 안전하게 자동 저장된 뒤 새 버전으로 전환됩니다. 저장 완료를 확인하지 못하면 업데이트를 보류합니다.</p>
     <div class="controls">
+      <button id="install-download" class="btn primary" type="button" aria-describedby="install-size" hidden>업데이트 받기</button>
       <button id="install-apply" class="btn primary" type="button" hidden>업데이트 하기</button>
       <button id="install-confirm" class="btn main" type="button">앱 설치하기</button>
       <button id="install-check" class="btn" type="button">업데이트 확인</button>
@@ -178,7 +208,7 @@ footer{color:var(--pencil);font-size:13px;line-height:1.6;padding:2px 4px}
 /* Pansamurai PWA controls — top-right header badge + dedicated update.html page with live progress bar (no bottom-right floating UI). */
 (() => {
   'use strict';
-  if (window.top !== window || !/^https?:$/.test(location.protocol) || !('serviceWorker' in navigator)) return;
+  if (window.top !== window || !/^https?:$/.test(location.protocol)) return;
 
   const base = new URL('./', location.href);
   const scopeHref = base.href;
@@ -195,20 +225,111 @@ footer{color:var(--pencil);font-size:13px;line-height:1.6;padding:2px 4px}
   let registration = null;
   let activeInfo = null;
   let waitingInfo = null;
-  let workerInfoChecked = false;
+  let currentWorker = null;
+  let nextWorker = null;
   let serverRelease = null;
+  let offer = null;
+  let approvedPlan = null;
+  let comparing = false;
   let ready = false;
   let detail = '';
   let updateNote = '';
   let updateTone = '';
-  let pending = false;
   let checking = false;
   let downloading = false;
   let applying = false;
-  let progressInfo = null; // { pct, label, text }
+  let progressInfo = null; // { pct, label, text, files, release }
 
   const isInstalled = () => !installEvent && (standalone() || appInstalled);
-  const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+  // BEGIN PWA_CACHE_CHECK
+  // pwa-refresh inlines this block in sw.js. The preview never writes a cache.
+  async function cacheNamesFor(app, scope, target) {
+    const prefix = 'velvitty-pwa:' + app + ':' + encodeURIComponent(scope) + ':';
+    const names = (await caches.keys()).filter(key => key.startsWith(prefix)
+      && /^[a-f0-9]{16}:shell$/.test(key.slice(prefix.length)));
+    const current = prefix + target + ':shell';
+    return names.includes(current) ? [current, ...names.filter(name => name !== current)] : names;
+  }
+
+  async function matchesAsset(blob, size, expected) {
+    if (blob.size !== size || !expected || !self.crypto?.subtle) return false;
+    const digest = new Uint8Array(await self.crypto.subtle.digest('SHA-256', await blob.arrayBuffer()));
+    return Array.from(digest, b => b.toString(16).padStart(2, '0')).join('') === expected;
+  }
+
+  async function reusableAsset(names, url, size, hash, keep = false) {
+    for (const cacheName of names) {
+      const response = await caches.match(url, { cacheName });
+      if (!response?.ok || response.status !== 200 || response.redirected) continue;
+      const body = await (keep ? response.clone() : response).blob();
+      if (await matchesAsset(body, size, hash)) return { cacheName, response };
+    }
+    return null;
+  }
+  function transferPlan(missing, hashes, sizes) {
+    return {
+      bytes: missing.reduce((sum, file) => sum + sizes[file], 0),
+      count: missing.length,
+      reused: Object.keys(hashes).length - missing.length,
+      selection: missing.map(file => file + ':' + hashes[file] + ':' + sizes[file]).sort().join('|')
+    };
+  }
+  // END PWA_CACHE_CHECK
+
+  async function downloadPlan(info) {
+    const { app, version, release, files, sizes } = info;
+    const unknown = { version, release };
+    try {
+      if (!['Pansamurai','Pansamurai-dev'].includes(app) || (activeInfo?.app && activeInfo.app !== app)
+          || !self.crypto?.subtle || !files || !sizes || Array.isArray(files) || Array.isArray(sizes)) return unknown;
+      const entries = Object.entries(files);
+      if (!entries.length || entries.length !== info.fileCount || entries.length !== Object.keys(sizes).length) return unknown;
+      const names = await cacheNamesFor(app, scopeHref, release);
+      const missing = [];
+      for (const [file, hash] of entries) {
+        const size = sizes[file];
+        if (!/^(?:dist\/)?[a-zA-Z0-9_-]+\.[a-zA-Z0-9]+$/.test(file)
+            || ['pansamurai.html','sw.js','pwa-release.json'].includes(file)
+            || typeof hash !== 'string' || !/^[a-f0-9]{64}$/.test(hash)
+            || !Number.isSafeInteger(size) || size <= 0) return unknown;
+        const hit = await reusableAsset(names, new URL(file, base).href, size, hash);
+        if (hit) continue;
+        missing.push(file);
+      }
+      const plan = transferPlan(missing, files, sizes);
+      return Number.isSafeInteger(plan.bytes) ? { version, release, ...plan } : unknown;
+    } catch { return unknown; }
+  }
+
+  function samePlan(a, b) {
+    return !!a && !!b && a.release === b.release && a.version === b.version
+      && a.bytes === b.bytes && a.reused === b.reused && a.selection === b.selection;
+  }
+
+  function formatBytes(n) {
+    if (n < 1000) return n + ' B';
+    return n < 1e6 ? (n / 1000).toFixed(1) + ' KB' : (n / 1e6).toFixed(1) + ' MB';
+  }
+
+  function renderOffer(doc, prefix, state) {
+    const box = doc.getElementById(prefix + 'install-size');
+    const button = doc.getElementById(prefix + 'install-download');
+    if (!box || !button) return;
+    const plan = state.plan;
+    box.hidden = button.hidden = !plan;
+    if (!plan) return;
+    const known = Number.isSafeInteger(plan.bytes);
+    const total = box.querySelector('strong');
+    box.querySelector('span').textContent = known ? '새로 받을 파일 ' + plan.count + '개' : '새로 받을 파일';
+    total.textContent = known ? '총 ' + formatBytes(plan.bytes) : '용량 미확인';
+    total.title = known ? plan.bytes.toLocaleString('ko-KR') + ' 바이트' : '';
+    box.querySelector('small').textContent = known
+      ? '기존 파일 ' + plan.reused + '개 재사용 · 압축 전 기준'
+      : '용량을 계산할 수 없습니다. 다시 확인하거나 다운로드를 진행하세요.';
+    button.disabled = state.busy || navigator.onLine === false;
+    button.textContent = plan.count === 0 ? '업데이트 준비' : '업데이트 받기';
+  }
 
   function compareVersions(a, b) {
     if (!a || !b) return 0;
@@ -223,20 +344,23 @@ footer{color:var(--pencil);font-size:13px;line-height:1.6;padding:2px 4px}
     return 0;
   }
 
+  function validRelease(data) {
+    return typeof data?.version === 'string' && /^\d{1,9}\.\d{1,9}\.\d{1,9}$/.test(data.version)
+      && typeof data.release === 'string' && /^[0-9a-f]{16}$/.test(data.release);
+  }
+
+  function differentRelease(candidate) {
+    return !!candidate && !!activeInfo && currentWorker === registration?.active
+      && activeInfo.release !== candidate.release && compareVersions(candidate.version, activeInfo.version) >= 0;
+  }
+
   function hasServerUpdate() {
-    if (!serverRelease?.release) return false;
-    if (!workerInfoChecked || !registration?.active) return false;
-    if (activeInfo?.release && serverRelease.release === activeInfo.release) return false;
-    if (activeInfo?.version && serverRelease.version && compareVersions(serverRelease.version, activeInfo.version) < 0) return false;
-    return true;
+    return differentRelease(serverRelease);
   }
 
   function isWaitingTargetRelease() {
-    if (!registration?.waiting || !registration?.active) return false;
-    if (!serverRelease?.release) return true;
-    if (waitingInfo?.release) return waitingInfo.release === serverRelease.release;
-    const pin = new URL(registration.waiting.scriptURL).searchParams.get('release');
-    return pin === serverRelease.release;
+    return differentRelease(waitingInfo) && nextWorker === registration?.waiting && nextWorker?.state === 'installed'
+      && (!serverRelease || (waitingInfo.release === serverRelease.release && waitingInfo.version === serverRelease.version));
   }
 
   function activateWaitingWorker(reg, targetRelease) {
@@ -256,27 +380,21 @@ footer{color:var(--pencil);font-size:13px;line-height:1.6;padding:2px 4px}
         else reject(Error(reason || '새 버전 활성화를 완료하지 못했습니다. 다시 시도해 주세요.'));
       };
       const onState = () => {
-        if (worker.state === 'activated') finish(true);
-        else if (worker.state === 'redundant') finish(false, '새 버전을 다시 확인해 주세요.');
+        if (worker.state === 'redundant') finish(false, '새 버전을 다시 확인해 주세요.');
+        else if (worker.state === 'activated' && navigator.serviceWorker.controller === worker) finish(true);
       };
-      const onController = () => {
-        if (navigator.serviceWorker.controller === worker || worker.state === 'activated' || !reg.waiting) {
-          finish(true);
-        }
-      };
+      const onController = onState;
       const timer = setTimeout(() => {
-        if (worker.state === 'activated' || reg.active === worker || !reg.waiting) finish(true);
-        else finish(false, '적용 응답 시간이 초과되었습니다. 열린 다른 창을 새로고침한 뒤 다시 시도해 주세요.');
-      }, 6000);
+        onState();
+        if (!finished) finish(false, '적용 응답 시간이 초과되었습니다. 다른 창의 저장 상태를 확인하고 다시 시도해 주세요.');
+      }, 15000);
       worker.addEventListener('statechange', onState);
       navigator.serviceWorker.addEventListener('controllerchange', onController);
       channel.port1.onmessage = event => {
-        if (event.data?.ok) finish(true);
+        if (event.data?.ok) onState();
         else finish(false, event.data?.message);
       };
-      channel.port1.onmessageerror = () => {
-        if (worker.state === 'activated') finish(true);
-      };
+      channel.port1.onmessageerror = onState;
       try {
         worker.postMessage({ type: 'PANSAMURAI_APPLY', release: targetRelease || '' }, [channel.port2]);
       } catch {
@@ -294,44 +412,80 @@ footer{color:var(--pencil);font-size:13px;line-height:1.6;padding:2px 4px}
         clearTimeout(timer);
         try { ch.port1.close(); } catch {}
         const d = e.data;
-        resolve(d && d.release ? { version: d.version || '', release: d.release } : null);
+        resolve(validRelease(d) ? { app: d.app, version: d.version, release: d.release } : null);
       };
       ch.port1.onmessageerror = () => { clearTimeout(timer); try { ch.port1.close(); } catch {} resolve(null); };
-      try { worker.postMessage({ type: 'PANSAMURAI_INFO' }, [ch.port2]); }
+      try { worker.postMessage({ type: 'PANSAMURAI_INFO', preview: true }, [ch.port2]); }
       catch { clearTimeout(timer); try { ch.port1.close(); } catch {} resolve(null); }
     });
   }
 
+  // The first release predates the version query. Recognize only its exact
+  // offline cache in this app scope, never an arbitrary "last" cache.
+  async function initialWorkerInfo(worker, pending) {
+    if (!isUpdatePage || worker?.scriptURL !== swBaseHref || worker.state !== 'activated') return null;
+    const dev = el('update-launch')?.href === new URL('studio.html', base).href;
+    const app = dev ? 'Pansamurai-dev' : 'Pansamurai';
+    const release = dev ? '5de6fa5836431c48' : '362e37a9f38e07e2';
+    try {
+      const names = await cacheNamesFor(app, scopeHref, release);
+      const others = names.filter(name => !name.endsWith(':' + release + ':shell'));
+      if (names.length !== others.length + 1 || others.some(name => !pending || !name.endsWith(':' + pending.release + ':shell'))) return null;
+      return { app, release, version: '0.1.1', initial: true };
+    } catch { return null; }
+  }
+
   async function refreshWorkerInfo() {
+    if (!navigator.serviceWorker) return;
     if (!registration) {
-      const reg = await navigator.serviceWorker.getRegistration(scopeHref);
-      if (reg?.scope === scopeHref) registration = reg;
+      const reg = await navigator.serviceWorker.getRegistration(scopeHref).catch(() => null);
+      if (reg?.scope === scopeHref && !registration) changed(reg);
     }
-    if (!registration) { draw(); return; }
-    const [act, wait] = await Promise.all([
-      describeWorker(registration.active),
-      describeWorker(registration.waiting)
-    ]);
+    const reg = registration;
+    if (!reg) { draw(); return; }
+    const active = reg.active;
+    const cached = currentWorker === active && activeInfo?.initial ? activeInfo : null;
+    let waiting = reg.waiting;
+    const [reply, firstWait] = await Promise.all([cached || describeWorker(active), describeWorker(waiting)]);
+    // A background update can finish while the first release times out on
+    // INFO. Retain the active reply and read the new waiting worker before
+    // the caller decides whether a preview is available.
+    if (registration !== reg || active !== reg.active) return;
+    let wait = firstWait;
+    if (waiting !== reg.waiting) {
+      waiting = reg.waiting;
+      wait = await describeWorker(waiting);
+    }
+    const act = reply || await initialWorkerInfo(active,wait);
+    if (registration !== reg || active !== reg.active || waiting !== reg.waiting) return;
+    if (currentWorker && currentWorker !== active) {
+      updateNote = '';
+      updateTone = '';
+    }
+    currentWorker = active;
+    nextWorker = waiting;
     activeInfo = act;
-    waitingInfo = wait;
-    workerInfoChecked = !!registration.active;
-    pending = !!registration.waiting && !!registration.active;
+    waitingInfo = wait || (waiting?.state === 'installed' && serverRelease && waiting.scriptURL === scriptFor(serverRelease)
+      ? {version:serverRelease.version, release:serverRelease.release} : null);
+    if (offer && (act?.release === offer.release || isWaitingTargetRelease())) offer = null;
+    if (!checking && !downloading && !applying && !installingWorker()) progressInfo = null;
     draw();
   }
 
   async function fetchServerRelease() {
-    if (navigator.onLine === false) return null;
+    if (!navigator.serviceWorker || navigator.onLine === false) return;
     const url = new URL('pwa-release.json', base);
     url.searchParams.set('check', Date.now().toString(36));
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), 15000);
     try {
-      const res = await fetch(url, { cache: 'no-store', credentials: 'same-origin', signal: ctrl.signal });
+      const res = await fetch(url, { cache: 'no-store', credentials: 'same-origin', redirect: 'error', signal: ctrl.signal });
       if (!res.ok) return null;
       const data = await res.json();
       const rev = data?.release || data?.revision || '';
-      if (!/^[0-9a-f]{16}$/.test(rev)) return null;
-      return { version: data?.version || '', release: rev };
+      const candidate = { ...data, release: rev };
+      if (!validRelease(candidate) || (data.revision && data.revision !== rev)) return null;
+      return candidate;
     } catch {
       return null;
     } finally {
@@ -339,57 +493,111 @@ footer{color:var(--pencil);font-size:13px;line-height:1.6;padding:2px 4px}
     }
   }
 
+  function scriptFor(info) {
+    const url = new URL(swBaseHref);
+    url.searchParams.set('release', info.release);
+    // Only a capability flag travels over HTTP. The selection stays on this device.
+    url.searchParams.set('review', '1');
+    return url.href;
+  }
+
+  function installingWorker() {
+    const worker = registration?.installing;
+    if (!worker || !registration.active) return worker;
+    // A browser may revalidate the old URL while a user is reading the offer.
+    // That worker cannot install the new release and must not obscure the cost.
+    if (worker.scriptURL === registration.active.scriptURL) return null;
+    const pin = new URL(worker.scriptURL).searchParams.get('release');
+    return pin && /^[a-f0-9]{16}$/.test(pin) ? worker : null;
+  }
+
   function changed(reg) {
+    if (registration === reg) return;
     registration = reg;
-    const check = () => {
-      pending = !!reg.waiting && !!reg.active;
-      refreshWorkerInfo();
-    };
-    function follow() {
-      reg.installing?.addEventListener('statechange', check);
-      check();
-    }
-    reg.addEventListener('updatefound', follow);
-    document.addEventListener('visibilitychange', () => {
-      if (!document.hidden && !isUpdatePage) {
-        check();
-        updatePWA(reg).catch(() => {});
+    const refresh = () => { if (registration === reg) refreshWorkerInfo(); };
+    const follow = () => {
+      // Even a background check can change registration.waiting. Observe
+      // its final state without showing it as an approved download.
+      reg.installing?.addEventListener('statechange', refresh);
+      const worker = installingWorker();
+      if (worker) {
+        updateNote = '';
+        // Another tab can start a newer release than the one shown in this tab.
+        if (reg.active && serverRelease && worker.scriptURL !== scriptFor(serverRelease)) {
+          serverRelease = offer = null;
+        }
       }
-    });
+      refresh();
+    };
+    reg.addEventListener('updatefound', follow);
     follow();
   }
 
-  const pwaJobs = new Map(), pwaScopes = new Map(), pwaUpdates = new WeakMap();
+  const pwaJobs = new Map(), pwaScopes = new Map();
   const pwaDelays = [2000, 8000, 30000];
   function pwaScope(scope) {
     if (!pwaScopes.has(scope)) pwaScopes.set(scope, {});
     return pwaScopes.get(scope);
   }
 
+  // File counts describe the whole offline app. Bytes describe network transfers only.
+  function fileProgress(info) {
+    const total = Number(info.total);
+    if (!Number.isSafeInteger(total) || total <= 0) return null;
+    const completed = Math.max(0, Math.min(total, Math.trunc(Number(info.completed) || 0)));
+    const pct = Math.floor(completed * 100 / total);
+    const bytes = Number(info.fileBytes);
+    const loaded = Number(info.fileLoaded ?? info.loadedBytes);
+    const showSize = info.receiving === true && completed < total && bytes >= 1_000_000
+      && Number.isSafeInteger(bytes) && Number.isSafeInteger(loaded) && loaded > 0 && loaded < bytes;
+    return {
+      pct, files: true, release: info.release,
+      label: `${completed}/${total}개 · ${pct}%`,
+      text: showSize ? `${(loaded / 1e6).toFixed(1)} / ${(bytes / 1e6).toFixed(1)} MB` : ''
+    };
+  }
+
+  // Use one renderer for the dedicated page and the in-app dialog.
+  function renderProgress(doc, prefix, state) {
+    const get = suffix => doc.getElementById(prefix + 'install-progress' + suffix);
+    const wrap = get('-wrap'), bar = get('');
+    if (wrap) wrap.hidden = !state.showProgress;
+    if (!bar || !state.showProgress) return;
+    bar.max = 100;
+    if (state.pct === null) bar.removeAttribute('value');
+    else bar.value = state.pct;
+    bar.setAttribute('aria-valuetext', [state.progLabel, state.progText].filter(Boolean).join(' · '));
+    get('-label').textContent = state.progLabel;
+    get('-text').textContent = state.progText;
+    get('-text').hidden = !state.progText;
+  }
+
   navigator.serviceWorker?.addEventListener('message', event => {
     const info = event.data;
-    if (!info || !event.source?.scriptURL || !event.source.scriptURL.startsWith(swBaseHref)) return;
+    if (!info || !event.source?.scriptURL || event.source.scriptURL.split('?')[0] !== swBaseHref) return;
+    if (info.scope && info.scope !== scopeHref) return;
+    if (info.type === 'PANSAMURAI_REVIEW') {
+      // Re-check at the last possible moment, after the worker script arrived.
+      // Another window or storage eviction may have changed the local files.
+      if (!approvedPlan || info.release !== approvedPlan.release || event.source.scriptURL !== scriptFor(approvedPlan)) return;
+      const ok = info.version === approvedPlan.version
+        && (approvedPlan.bytes === undefined || samePlan(approvedPlan,info));
+      event.ports[0]?.postMessage({ok});
+      return;
+    }
     if (info.type === 'PANSAMURAI_PROGRESS') {
-      const totalB = Number(info.totalBytes) || 0;
-      const loadedB = Number(info.loadedBytes) || 0;
-      const totalF = Number(info.total) || 1;
-      const doneF = Number(info.completed) || 0;
-      const rawRatio = totalB > 0 ? loadedB / totalB : doneF / totalF;
-      const pct = Math.max(6, Math.min(90, Math.round(rawRatio * 84 + 6)));
-      const mbText = totalB > 0 ? ` (${(loadedB / 1e6).toFixed(1)} / ${(totalB / 1e6).toFixed(1)} MB)` : '';
-      progressInfo = {
-        pct,
-        label: `새 버전 ${info.version ? 'v' + info.version + ' ' : ''}다운로드 중… (${doneF}/${totalF})`,
-        text: `${pct}%${mbText}`
-      };
+      if (applying || (registration?.active && info.release && event.source.scriptURL !== scriptFor(info))) return;
+      if (serverRelease && registration?.active && info.release && info.release !== serverRelease.release) return;
+      progressInfo = fileProgress(info);
       draw();
       return;
     }
     if (info.type === 'PANSAMURAI_FAILED') {
+      if (info.release && serverRelease && info.release !== serverRelease.release) return;
+      if (info.release && progressInfo?.release && progressInfo.release !== info.release) return;
+      if (progressInfo?.files) { progressInfo = null; draw(); }
       const reason = String(info.reason || '새 버전 파일을 확인하지 못했습니다. 잠시 후 다시 시도해 주세요.').slice(0, 180);
       if (downloading || applying) {
-        downloading = false;
-        applying = false;
         progressInfo = null;
         updateNote = '업데이트 실패 · ' + reason;
         updateTone = 'danger';
@@ -422,55 +630,24 @@ footer{color:var(--pencil);font-size:13px;line-height:1.6;padding:2px 4px}
     });
   }
 
-  function monitorPWA(reg) {
-    if (pwaUpdates.has(reg)) return pwaUpdates.get(reg);
-    const status = { attempt: 0 }, slot = pwaScope(reg.scope);
-    pwaUpdates.set(reg, status);
-    status.retry = () => {
-      if (status.retrying || status.attempt >= pwaDelays.length || slot.failure?.code === 'space') return;
-      status.retrying = waitPWA(pwaDelays[status.attempt++]).then(() => {
-        status.retrying = null;
-        if (!reg.waiting && !reg.installing && reg.active && slot.failure?.code !== 'space') updatePWA(reg, true).catch(() => {});
-      });
-    };
-    function observe() {
-      const worker = reg.installing;
-      if (!worker || worker === status.worker) return;
-      status.worker = worker;
-      worker.addEventListener('statechange', () => {
-        if (worker !== status.worker) return;
-        if (worker.state === 'redundant' && reg.active && !reg.waiting) status.retry();
-        if (worker.state === 'installed' || worker.state === 'activated') {
-          status.attempt = 0; slot.failure = null;
-        }
-        refreshWorkerInfo();
-      });
-    }
-    reg.addEventListener('updatefound', observe);
-    observe();
-    return status;
-  }
-
-  async function updatePWA(reg, retrying = false) {
-    const status = monitorPWA(reg);
-    if (status.check) return status.check;
-    const waitingStale = serverRelease?.release && waitingInfo?.release && serverRelease.release !== waitingInfo.release;
-    if (reg.installing || (reg.waiting && !waitingStale) || navigator.onLine === false) return;
-    if (!retrying) status.attempt = 0;
-    pwaScope(reg.scope).failure = null;
-    status.check = reg.update().catch(error => { status.retry(); throw error; }).finally(() => { status.check = null; });
-    return status.check;
+  // Called for a confirmed download or when no offline installation exists.
+  async function updatePWA(scope, info) {
+    const sw = navigator.serviceWorker;
+    return sw.register(info ? scriptFor(info) : swBaseHref, { scope, updateViaCache: 'none' });
   }
 
   async function registerPWA(scope) {
     const sw = navigator.serviceWorker, slot = pwaScope(scope);
     slot.failure = null;
-    let reg;
-    try { reg = await sw.register(new URL('sw.js', scope).href, { scope, updateViaCache: 'none' }); }
-    catch (error) {
+    let reg = await sw.getRegistration(scope);
+    if (reg?.scope !== scope || !(reg.active || reg.installing || reg.waiting)) {
+      // Pin new installations too. Future browser checks of this script URL
+      // will be rejected by a different release without transferring its assets.
+      const first = await fetchServerRelease();
       reg = await sw.getRegistration(scope);
-      if (reg?.scope !== scope || !reg.active) throw error;
-      monitorPWA(reg).retry();
+      if (reg?.scope !== scope || !(reg.active || reg.installing || reg.waiting)) {
+        reg = await updatePWA(scope, first);
+      }
     }
     if (reg?.scope !== scope) throw { code: 'scope' };
     const worker = reg.active || reg.installing || reg.waiting;
@@ -489,7 +666,6 @@ footer{color:var(--pencil);font-size:13px;line-height:1.6;padding:2px 4px}
       worker.addEventListener('statechange', state);
       state();
     });
-    monitorPWA(reg);
     return reg;
   }
 
@@ -508,7 +684,7 @@ footer{color:var(--pencil);font-size:13px;line-height:1.6;padding:2px 4px}
     }
   }
 
-  function preparePWA(baseUrl, notify, watch = () => {}, suite = false) {
+  function preparePWA(baseUrl, notify, watch = () => {}) {
     const scope = new URL('./', baseUrl).href;
     if (!navigator.serviceWorker) { notify('이 브라우저에서는 오프라인 저장을 지원하지 않습니다.', false); return; }
     const current = pwaJobs.get(scope);
@@ -530,33 +706,9 @@ footer{color:var(--pencil);font-size:13px;line-height:1.6;padding:2px 4px}
     job.done = retryPWA(scope, async () => {
       const reg = job.reg = await registerPWA(scope);
       for (const fn of job.listeners.values()) fn(reg);
-      await new Promise((resolve, reject) => {
-        const ch = new MessageChannel();
-        let timer;
-        const close = () => { clearTimeout(timer); ch.port1.close(); };
-        function expire(legacy = false) {
-          clearTimeout(timer);
-          timer = setTimeout(() => {
-            close();
-            reject(legacy ? { code: 'legacy', reason: '창을 다시 열어 저장 상태를 확인하세요.' } : { reason: '저장 상태를 확인하지 못했습니다.' });
-          }, legacy ? 10000 : 120000);
-        }
-        ch.port1.onmessage = e => {
-          const { state, count, total, bytes, expected, reason, code } = e.data;
-          const progress = total ? ' · 모델 ' + count + '/' + total : '';
-          if (state === 'saving' || state === 'models') {
-            const size = expected && Number.isFinite(bytes) ? ' (' + (bytes / 1e6).toFixed(1) + ' / ' + (expected / 1e6).toFixed(1) + ' MB)' : '';
-            tell(state === 'saving' ? '오프라인 저장 중' : '앱 저장 완료' + progress + size + ' 저장 중', false);
-            expire(); return;
-          }
-          close();
-          if (state === 'ready') { tell('오프라인 실행 준비 완료' + progress, true); resolve(); }
-          else reject({ code, reason: '저장 미완료' + progress + ' · ' + (reason || '연결과 저장 공간을 확인해 주세요.') });
-        };
-        expire(suite);
-        try { reg.active.postMessage({ type: 'PREPARE' }, [ch.port2]); }
-        catch (error) { close(); reject(error); }
-      });
+      // Installation only activates after its complete offline bundle is valid.
+      // PREPARE on an old worker can silently re-download missing files.
+      tell('오프라인 실행 준비 완료', true);
     }, tell).finally(() => pwaJobs.delete(scope));
     return job.done;
   }
@@ -566,7 +718,8 @@ footer{color:var(--pencil);font-size:13px;line-height:1.6;padding:2px 4px}
     const frame = document.querySelector('iframe');
     try {
       const doc = frame?.contentDocument;
-      return doc?.getElementById('install-open') ? doc : null;
+      // The editor captures its clean standalone template before the frame load event.
+      return doc?.readyState !== 'loading' && doc?.getElementById('install-open') ? doc : null;
     } catch {
       return null;
     }
@@ -595,20 +748,27 @@ footer{color:var(--pencil);font-size:13px;line-height:1.6;padding:2px 4px}
 
   function computeViewState() {
     const installed = isInstalled();
-    const newAvailable = pending || hasServerUpdate();
+    const pending = isWaitingTargetRelease();
+    const installing = !!installingWorker();
+    const newAvailable = pending || hasServerUpdate() || downloading || applying || (installing && !!registration?.active);
+    const plan = !pending && !installing && !downloading && !applying && hasServerUpdate()
+      && offer?.release === serverRelease?.release ? offer : null;
     const targetVer = serverRelease?.version || waitingInfo?.version || '';
-    const busy = checking || downloading || applying;
-    const nextInfo = (isWaitingTargetRelease() ? waitingInfo : null) || serverRelease || waitingInfo;
+    const busy = checking || downloading || applying || installing;
+    const nextInfo = pending ? waitingInfo : serverRelease;
 
-    const installedLabel = activeInfo
-      ? `설치된 버전: v${activeInfo.version || '—'} (${activeInfo.release.slice(0, 8)})`
-      : (registration?.active && workerInfoChecked ? '설치된 버전: 이전 오프라인 캐시' : '설치된 오프라인 캐시: 준비 중');
+    const releaseLabel = info => 'v' + info.version + ' (' + info.release.slice(0, 8) + ')';
+    const installedLabel = !navigator.serviceWorker ? '오프라인 저장 미지원' : activeInfo
+      ? '기기 저장 버전 ' + releaseLabel(activeInfo)
+      : (registration?.active && currentWorker ? '기기 저장 버전 확인 필요' : '오프라인 파일 준비 중');
     const serverLabel = nextInfo
-      ? ` · 최신 확인: v${nextInfo.version || '—'} (${nextInfo.release.slice(0, 8)})`
+      ? (serverRelease ? '서버 버전 ' : '준비된 버전 ') + releaseLabel(nextInfo)
       : '';
     const pageVer = getPageVersion();
-    let modalVersionLine = installedLabel + serverLabel;
-    if (pageVer) {
+    let modalVersionLine = [installedLabel, serverLabel].filter(Boolean).join('\n');
+    // A corrected build may reuse its displayed version. Show the two release
+    // IDs in that case so a real update is distinguishable from a duplicate.
+    if (pageVer && !(newAvailable && activeInfo?.version === nextInfo?.version)) {
       const serverVer = nextInfo?.version || '';
       if (serverVer) {
         modalVersionLine = activeInfo?.version && activeInfo.version !== pageVer
@@ -622,48 +782,49 @@ footer{color:var(--pencil);font-size:13px;line-height:1.6;padding:2px 4px}
     let stateText = detail || '오프라인 준비 상태를 확인하고 있습니다.';
     let tone = '';
     if (applying) {
-      stateText = `열린 작업을 안전하게 저장하고 새 버전${targetVer ? '(v' + targetVer + ')' : ''}을 적용하고 있습니다…`;
+      stateText = '열린 작업을 저장하고 새 버전을 적용하고 있습니다…';
       tone = 'warn';
-    } else if (downloading || registration?.installing) {
-      stateText = `새 버전${targetVer ? '(v' + targetVer + ')' : ''} 파일을 기기에 내려받아 검증하고 있습니다…`;
-      tone = 'warn';
-    } else if (updateNote) {
-      stateText = updateNote;
-      tone = updateTone || (updateNote.includes('보류') || updateNote.includes('실패') ? 'danger' : 'ok');
-    } else if (pending) {
-      stateText = `새 버전${targetVer ? '(v' + targetVer + ')' : ''}이 준비되었습니다. 아래 '업데이트 하기' 버튼을 눌러 적용하세요.`;
-      tone = 'warn';
-    } else if (hasServerUpdate()) {
-      stateText = `새 버전${targetVer ? '(v' + targetVer + ')' : ''}이 확인되었습니다. 아래 '업데이트 하기' 버튼을 눌러 업데이트를 진행하세요.`;
-      tone = 'warn';
+    } else if (downloading || installing) {
+      stateText = registration?.active ? '새 버전 파일을 기기에 저장하고 확인하고 있습니다.' : '오프라인 파일을 준비하고 있습니다.';
+    } else if (comparing) {
+      stateText = '기기에 저장된 파일과 새 버전을 비교하고 있습니다.';
     } else if (checking) {
       stateText = '서버에서 최신 버전을 확인하고 있습니다…';
+    } else if (updateTone === 'danger' && updateNote) {
+      stateText = updateNote;
+      tone = 'danger';
+    } else if (pending) {
+      stateText = '새 버전 준비 완료 · v' + targetVer;
+      tone = 'ok';
     } else if (navigator.onLine === false) {
-      stateText = ready
-        ? '오프라인 상태입니다. 기기에 저장된 Pansamurai로 인터넷 없이 모든 기능을 실행할 수 있습니다.'
-        : '오프라인 상태입니다. 인터넷에 한 번 연결해 오프라인 준비를 완료해 주세요.';
-      tone = ready ? 'ok' : 'warn';
+      stateText = plan ? '오프라인 상태입니다. 인터넷 연결 후 업데이트를 받으세요.'
+        : ready ? '오프라인 상태입니다. 이 기기에 저장한 앱을 사용할 수 있습니다.'
+          : '오프라인 상태입니다. 인터넷에 연결한 뒤 다시 확인하세요.';
+      tone = 'warn';
+    } else if (plan) {
+      stateText = plan.changed ? '받을 파일 정보가 바뀌었습니다. 용량을 다시 확인하세요.'
+        : '새 버전이 있습니다 · v' + targetVer;
+      tone = plan.changed ? 'warn' : '';
+    } else if (updateNote) {
+      stateText = updateNote;
+      tone = updateTone;
     } else if (ready) {
       const readyVer = activeInfo?.version || pageVer;
-      stateText = readyVer
-        ? `최신 버전(v${readyVer})이 이 기기에 오프라인 실행 준비 완료되어 있습니다.`
-        : '최신 버전이 이 기기에 오프라인 실행 준비 완료되어 있습니다.';
+      stateText = readyVer ? '이 기기에서 v' + readyVer + '의 오프라인 실행 준비가 완료되었습니다.'
+        : '오프라인 실행 준비가 완료되었습니다.';
       tone = 'ok';
     }
 
-    const showProgress = !!(progressInfo || checking || downloading || applying || registration?.installing);
-    const pct = Number.isFinite(progressInfo?.pct) ? progressInfo.pct : (checking ? 35 : applying ? 92 : 15);
-    const progLabel = progressInfo?.label || (checking ? '서버 버전 확인 중…' : applying ? '새 버전 활성화 중…' : '업데이트 준비 중…');
-    const progText = progressInfo?.text || `${pct}%`;
-    const applyLabel = downloading
-      ? '업데이트 받는 중…'
-      : applying
-        ? '새 버전 적용 중…'
-        : (targetVer ? `업데이트 하기 (v${targetVer})` : '업데이트 하기');
+    const showProgress = !!(progressInfo || busy);
+    const pct = progressInfo?.pct ?? null;
+    const progLabel = progressInfo?.label || (comparing ? '용량 계산 중…' : checking ? '서버 버전 확인 중…'
+      : applying ? '새 버전 활성화 중…' : '업데이트 준비 중…');
+    const progText = progressInfo?.text || '';
+    const applyLabel = applying ? '새 버전 적용 중…' : (targetVer ? '업데이트 하기 (v' + targetVer + ')' : '업데이트 하기');
 
     return {
-      installed, newAvailable, targetVer, busy,
-      versionLine: installedLabel + serverLabel,
+      installed, newAvailable, targetVer, busy, plan, canApply: pending || applying,
+      installedLabel, serverLabel,
       modalVersionLine,
       stateText, tone,
       showProgress, pct, progLabel, progText, applyLabel
@@ -684,7 +845,7 @@ footer{color:var(--pencil);font-size:13px;line-height:1.6;padding:2px 4px}
       await ev.prompt();
       const choice = await ev.userChoice;
       if (choice?.outcome === 'accepted') {
-        appInstalled = true;
+        if (appInstalled) return;
         updateNote = '앱 설치를 시작했습니다. 설치가 끝나면 홈 화면이나 앱 목록에서 바로 실행할 수 있습니다.';
         updateTone = 'ok';
       } else {
@@ -705,10 +866,6 @@ footer{color:var(--pencil);font-size:13px;line-height:1.6;padding:2px 4px}
     const headingEl = appDoc.getElementById('install-heading');
     const verEl = appDoc.getElementById('modal-install-version');
     const stateEl = appDoc.getElementById('modal-install-state');
-    const progWrap = appDoc.getElementById('modal-install-progress-wrap');
-    const progEl = appDoc.getElementById('modal-install-progress');
-    const progLab = appDoc.getElementById('modal-install-progress-label');
-    const progText = appDoc.getElementById('modal-install-progress-text');
     const warnEl = appDoc.getElementById('modal-install-warning');
     const applyBtn = appDoc.getElementById('modal-install-apply');
     const installBtn = appDoc.getElementById('modal-install-confirm');
@@ -727,16 +884,11 @@ footer{color:var(--pencil);font-size:13px;line-height:1.6;padding:2px 4px}
       stateEl.textContent = s.stateText;
       stateEl.dataset.tone = s.tone;
     }
-    if (progWrap) progWrap.hidden = !s.showProgress;
-    if (s.showProgress && progEl) {
-      progEl.max = 100;
-      progEl.value = s.pct;
-      if (progLab) progLab.textContent = s.progLabel;
-      if (progText) progText.textContent = s.progText;
-    }
-    if (warnEl) warnEl.hidden = !s.newAvailable;
+    renderOffer(appDoc, 'modal-', s);
+    renderProgress(appDoc, 'modal-', s);
+    if (warnEl) warnEl.hidden = !s.canApply;
     if (applyBtn) {
-      applyBtn.hidden = !s.newAvailable;
+      applyBtn.hidden = !s.canApply;
       applyBtn.disabled = s.busy;
       applyBtn.textContent = s.applyLabel;
     }
@@ -761,19 +913,15 @@ footer{color:var(--pencil);font-size:13px;line-height:1.6;padding:2px 4px}
     }
     if (!dlg.dataset.pwaBound) {
       dlg.dataset.pwaBound = '1';
-      appDoc.getElementById('modal-install-check')?.addEventListener('click', () => { manualCheck(); });
+      appDoc.getElementById('modal-install-check')?.addEventListener('click', () => { checkRelease(); });
       appDoc.getElementById('modal-install-confirm')?.addEventListener('click', () => { handleInstallClick(); });
+      appDoc.getElementById('modal-install-download')?.addEventListener('click', () => { if (offer) checkRelease(offer); });
       appDoc.getElementById('modal-install-apply')?.addEventListener('click', () => { runUpdateFlow(); });
     }
     installHintText = '';
     drawInstallModal();
     if (!dlg.open) dlg.showModal();
-    if (!checking && !downloading && !applying && navigator.onLine !== false) {
-      fetchServerRelease().then(rel => {
-        if (rel) serverRelease = rel;
-        return refreshWorkerInfo();
-      });
-    }
+    if (!offer && !isWaitingTargetRelease() && navigator.onLine !== false) checkRelease();
   }
 
   function drawHeaderButton() {
@@ -788,7 +936,7 @@ footer{color:var(--pencil);font-size:13px;line-height:1.6;padding:2px 4px}
         openInstallModal();
       });
     }
-    const hasNew = pending || hasServerUpdate();
+    const hasNew = computeViewState().newAvailable;
     const installed = isInstalled();
     const labelText = hasNew ? '업데이트' : (installed ? '앱 정보' : '앱 설치');
     btn.classList.toggle('has-update', hasNew);
@@ -796,7 +944,7 @@ footer{color:var(--pencil);font-size:13px;line-height:1.6;padding:2px 4px}
     const label = btn.querySelector('span');
     if (label) label.textContent = labelText;
     btn.title = hasNew
-      ? '새 버전 업데이트가 준비되었습니다. 눌러서 설치·업데이트 창을 여세요.'
+      ? '업데이트 정보를 확인하려면 여세요.'
       : (installed ? '앱 정보 및 업데이트 확인' : (detail || '앱 설치 및 업데이트'));
 
     if (appDoc.getElementById('install-dialog')?.open) drawInstallModal();
@@ -805,10 +953,6 @@ footer{color:var(--pencil);font-size:13px;line-height:1.6;padding:2px 4px}
   function drawUpdatePage() {
     const verEl = el('install-version');
     const stateEl = el('install-state');
-    const progWrap = el('install-progress-wrap');
-    const progEl = el('install-progress');
-    const progLab = el('install-progress-label');
-    const progText = el('install-progress-text');
     const warnEl = el('install-warning');
     const applyBtn = el('install-apply');
     const installBtn = el('install-confirm');
@@ -818,21 +962,22 @@ footer{color:var(--pencil);font-size:13px;line-height:1.6;padding:2px 4px}
     if (!stateEl) return;
 
     const s = computeViewState();
-    if (verEl) verEl.textContent = s.versionLine;
+    if (verEl) {
+      const local = el('install-local'), server = el('install-server');
+      if (local && server) {
+        local.textContent = s.installedLabel;
+        server.textContent = s.serverLabel;
+        server.hidden = !s.serverLabel;
+      } else verEl.textContent = [s.installedLabel, s.serverLabel].filter(Boolean).join(' · ');
+    }
     stateEl.textContent = s.stateText;
     stateEl.dataset.tone = s.tone;
 
-    if (progWrap) progWrap.hidden = !s.showProgress;
-    if (s.showProgress && progEl) {
-      progEl.max = 100;
-      progEl.value = s.pct;
-      if (progLab) progLab.textContent = s.progLabel;
-      if (progText) progText.textContent = s.progText;
-    }
-
-    if (warnEl) warnEl.hidden = !s.newAvailable;
+    renderOffer(document, '', s);
+    renderProgress(document, '', s);
+    if (warnEl) warnEl.hidden = !s.canApply;
     if (applyBtn) {
-      applyBtn.hidden = !s.newAvailable;
+      applyBtn.hidden = !s.canApply;
       applyBtn.disabled = s.busy;
       applyBtn.textContent = s.applyLabel;
     }
@@ -853,42 +998,99 @@ footer{color:var(--pencil);font-size:13px;line-height:1.6;padding:2px 4px}
     else drawHeaderButton();
   }
 
-  async function manualCheck() {
-    if (checking || downloading || applying) return;
+  // Checking reads one release record and local cache data. Only the download
+  // button supplies the previously displayed plan as approval.
+  async function checkRelease(approved = null) {
+    if (checking || downloading || applying || installingWorker()) return;
+    if (!navigator.serviceWorker) {
+      updateNote = '이 환경에서는 오프라인 저장과 앱 업데이트를 지원하지 않습니다. 최신 브라우저에서 열어 주세요.';
+      updateTone = 'warn';
+      draw();
+      return;
+    }
     checking = true;
-    installHintText = '';
-    updateNote = '';
-    updateTone = '';
-    progressInfo = { pct: 25, label: '서버 최신 버전 확인 중…', text: '25%' };
+    installHintText = updateNote = updateTone = '';
+    progressInfo = null;
     draw();
     try {
-      const [rel] = await Promise.all([
-        fetchServerRelease(),
-        registration ? Promise.resolve() : prepare()
-      ]);
-      if (rel) serverRelease = rel;
-      progressInfo = { pct: 70, label: '설치된 버전과 비교 중…', text: '70%' };
+      if (!registration) await prepare();
+      const reg = registration;
+      const [info] = await Promise.all([fetchServerRelease(), refreshWorkerInfo()]);
+      if (registration !== reg) return;
+      serverRelease = info || null;
+      if (isWaitingTargetRelease() || installingWorker()) {
+        offer = null;
+        return;
+      }
+      if (navigator.onLine === false) return;
+      if (!info) throw Error('서버 버전 정보를 불러오지 못했습니다. 인터넷 연결을 확인한 뒤 다시 시도해 주세요.');
+      if (!activeInfo || currentWorker !== reg?.active) {
+        throw Error('기기의 오프라인 버전을 확인하지 못했습니다. 잠시 후 다시 확인해 주세요.');
+      }
+      if (info.app && activeInfo.app && info.app !== activeInfo.app)
+        throw Error('앱 정보가 일치하지 않습니다. 기존 저장본을 유지합니다.');
+      if (info.release === activeInfo.release) {
+        offer = null;
+        if (info.version !== activeInfo.version) throw Error('서버 버전 정보와 릴리스 번호가 일치하지 않습니다.');
+        updateNote = '이미 최신 버전(v' + activeInfo.version + ')을 사용 중입니다.';
+        updateTone = 'ok';
+        return;
+      }
+      if ([activeInfo.version, waitingInfo?.version].some(v => v && compareVersions(info.version,v)<0)) {
+        offer = null;
+        updateNote = '서버가 기기의 버전보다 이전입니다. 현재 저장본을 유지합니다.';
+        updateTone = 'warn';
+        return;
+      }
+      comparing = true;
       draw();
+      const plan = await downloadPlan(info);
+      const active = currentWorker;
       await refreshWorkerInfo();
-      if (pending || hasServerUpdate()) {
-        const nextVer = serverRelease?.version || waitingInfo?.version || '';
-        updateNote = `새 버전${nextVer ? '(v' + nextVer + ')' : ''}이 확인되었습니다. 아래 '업데이트 하기' 버튼을 눌러 업데이트를 진행하세요.`;
-        updateTone = 'warn';
-      } else if (navigator.onLine === false) {
-        updateNote = '오프라인 상태라 서버 확인을 건너뛰었습니다. 기기 저장본은 바로 실행 가능합니다.';
-        updateTone = 'warn';
-      } else if (serverRelease && activeInfo && serverRelease.release === activeInfo.release) {
-        updateNote = `이미 최신 버전(v${activeInfo.version || serverRelease.version})을 사용 중입니다.`;
-        updateTone = 'ok';
-      } else if (!serverRelease) {
-        updateNote = '서버 버전 정보를 불러오지 못했습니다. 인터넷 연결을 확인한 뒤 다시 시도해 주세요.';
-        updateTone = 'danger';
+      if (registration !== reg || reg.active !== active || !hasServerUpdate() || installingWorker() || isWaitingTargetRelease()) return;
+      if (!samePlan(approved, plan) || navigator.onLine === false) {
+        offer = { ...plan, changed: !!approved };
+        return;
+      }
+      comparing = checking = false;
+      await downloadUpdate(info, plan);
+    } catch (error) {
+      serverRelease = offer = null;
+      updateNote = error.message || '버전 확인에 실패했습니다. 다시 확인해 주세요.';
+      updateTone = 'danger';
+    } finally {
+      checking = comparing = false;
+      draw();
+    }
+  }
+
+  async function downloadUpdate(info, plan) {
+    downloading = true;
+    approvedPlan = plan;
+    offer = null;
+    updateNote = updateTone = '';
+    progressInfo = { label:'업데이트 준비 중…' };
+    draw();
+    try {
+      const reg = await updatePWA(scopeHref, info);
+      changed(reg);
+      await waitUntilInstalled(reg, info.release);
+      await refreshWorkerInfo();
+      if (!isWaitingTargetRelease() && activeInfo?.release !== info.release)
+        throw Error('받은 파일과 서버 버전이 다릅니다. 다시 확인해 주세요.');
+    } catch (error) {
+      const refreshed = await downloadPlan(info);
+      if (!samePlan(plan, refreshed)) {
+        offer = { ...refreshed, changed: true };
+        updateNote = updateTone = '';
       } else {
-        updateNote = '최신 버전 확인을 마쳤습니다. 오프라인 실행 준비가 완료되어 있습니다.';
-        updateTone = 'ok';
+        if (!updateNote) updateNote = '업데이트 실패 · ' + error.message;
+        updateTone = 'danger';
+        offer = plan;
       }
     } finally {
-      checking = false;
+      approvedPlan = null;
+      downloading = false;
       progressInfo = null;
       draw();
     }
@@ -896,51 +1098,31 @@ footer{color:var(--pencil);font-size:13px;line-height:1.6;padding:2px 4px}
 
   function waitUntilInstalled(reg, targetRelease) {
     return new Promise((resolve, reject) => {
-      const checkReady = () => {
-        if (reg.waiting) {
-          const pin = new URL(reg.waiting.scriptURL).searchParams.get('release');
-          if (!targetRelease || !pin || pin === targetRelease) return resolve(reg.waiting);
-        }
-        if (reg.active && targetRelease) {
-          const activePin = new URL(reg.active.scriptURL).searchParams.get('release');
-          if (activePin === targetRelease && !reg.installing) return resolve(reg.active);
-        }
-        return false;
-      };
-      if (checkReady()) return;
-
-      let settled = false;
-      const done = (ok, val) => {
-        if (settled) return;
-        settled = true;
+      let watched;
+      const finish = (worker, message) => {
         clearTimeout(timer);
-        reg.removeEventListener('updatefound', onFound);
-        if (ok) resolve(val); else reject(val);
+        reg.removeEventListener('updatefound', inspect);
+        watched?.removeEventListener('statechange', inspect);
+        if (worker) resolve(worker);
+        else reject(Error(message));
       };
-      const timer = setTimeout(() => done(false, Error('업데이트 다운로드 시간이 초과되었습니다. 네트워크를 확인하고 다시 시도해 주세요.')), 180000);
-
-      const watchWorker = w => {
-        if (!w) return;
-        const onState = () => {
-          if (w.state === 'installed') {
-            w.removeEventListener('statechange', onState);
-            done(true, w);
-          } else if (w.state === 'activated' && !reg.waiting) {
-            w.removeEventListener('statechange', onState);
-            done(true, w);
-          } else if (w.state === 'redundant') {
-            w.removeEventListener('statechange', onState);
-            done(false, Error('새 버전 파일을 확인하지 못했습니다. 잠시 후 다시 시도해 주세요.'));
-          }
-        };
-        w.addEventListener('statechange', onState);
-        onState();
+      const matches = w => w && w.scriptURL === scriptFor({release:targetRelease});
+      const inspect = () => {
+        if (matches(reg.waiting) && reg.waiting.state === 'installed') return finish(reg.waiting);
+        if (matches(reg.active) && reg.active.state === 'activated') return finish(reg.active);
+        if (matches(reg.installing) && reg.installing !== watched) {
+          watched?.removeEventListener('statechange', inspect);
+          watched = reg.installing;
+          watched.addEventListener('statechange', inspect);
+        }
+        if (watched?.state === 'installed' || watched?.state === 'activated') return finish(watched);
+        if (watched?.state === 'redundant' || (!watched && !reg.installing)) {
+          finish(null, '새 버전 파일을 확인하지 못했습니다. 잠시 후 다시 시도해 주세요.');
+        }
       };
-
-      const onFound = () => watchWorker(reg.installing);
-      reg.addEventListener('updatefound', onFound);
-      if (reg.installing) watchWorker(reg.installing);
-      else if (reg.waiting) done(true, reg.waiting);
+      const timer = setTimeout(() => finish(null, '업데이트 다운로드 시간이 초과되었습니다. 네트워크를 확인하고 다시 시도해 주세요.'), 180000);
+      reg.addEventListener('updatefound', inspect);
+      inspect();
     });
   }
 
@@ -955,91 +1137,34 @@ footer{color:var(--pencil);font-size:13px;line-height:1.6;padding:2px 4px}
 
   async function runUpdateFlow() {
     if (checking || downloading || applying) return;
-    installHintText = '';
-    updateNote = '';
-    updateTone = '';
+    const targetRelease = waitingInfo?.release;
+    if (!targetRelease) return checkRelease();
+    applying = true;
+    updateNote = updateTone = installHintText = '';
+    progressInfo = { label: '열린 작업 저장 확인 및 새 버전 적용 중…' };
+    draw();
     try {
-      if (!registration) {
-        const reg = await navigator.serviceWorker.getRegistration(scopeHref);
-        if (reg?.scope === scopeHref) registration = reg;
+      await refreshWorkerInfo();
+      if (!isWaitingTargetRelease() || waitingInfo.release !== targetRelease) {
+        throw Error('대기 중인 버전이 확인된 릴리스와 다릅니다. 다시 확인해 주세요.');
       }
-
-      const targetRelease = serverRelease?.release || waitingInfo?.release || '';
-      const targetVer = serverRelease?.version || waitingInfo?.version || '';
-
-      // 1단계: 새 서비스 워커가 아직 waiting 상태가 아니면 release 고정 URL로 CDN 캐시를 우회해 다운로드 (스테이터스 바 6% -> 90%)
-      if (!isWaitingTargetRelease() && serverRelease?.release) {
-        downloading = true;
-        progressInfo = {
-          pct: 6,
-          label: `새 버전 v${targetVer} 다운로드 준비 중…`,
-          text: '6%'
-        };
-        draw();
-        const pinnedUrl = new URL('sw.js', base);
-        pinnedUrl.searchParams.set('release', serverRelease.release);
-        const reg = await navigator.serviceWorker.register(pinnedUrl.href, { scope: scopeHref, updateViaCache: 'none' });
-        if (reg !== registration) changed(reg);
-        if (!reg.installing && !reg.waiting) {
-          await reg.update().catch(() => {});
-        }
-        if (reg.installing || !isWaitingTargetRelease()) {
-          await waitUntilInstalled(reg, serverRelease.release);
-        }
-        downloading = false;
-        await refreshWorkerInfo();
-      } else {
-        // 이미 백그라운드에서 다운로드가 완료된 경우에도 스테이터스 바 진행을 시각적으로 표시
-        applying = true;
-        progressInfo = { pct: 32, label: `다운로드된 새 버전${targetVer ? ' v' + targetVer : ''} 무결성 확인 중…`, text: '32%' };
-        draw();
-        await sleep(110);
-        progressInfo = { pct: 68, label: '열린 작업 자동 저장 확인 중…', text: '68%' };
-        draw();
-        await sleep(110);
-      }
-
-      // 2단계: waiting 워커 활성화 (92% -> 100%)
-      if (!registration?.waiting) {
-        await refreshWorkerInfo();
-        if (activeInfo?.release && targetRelease && activeInfo.release === targetRelease) {
-          applying = false;
-          pending = false;
-          progressInfo = { pct: 100, label: `v${activeInfo.version} 업데이트 완료!`, text: '100%' };
-          updateNote = `새 버전 v${activeInfo.version} 적용을 완료했습니다. 최신 앱을 여는 중입니다…`;
-          updateTone = 'ok';
-          draw();
-          finishUpdateReload();
-          return;
-        }
-        throw Error('새 서비스 워커 준비가 아직 완료되지 않았습니다. 잠시 후 다시 눌러 주세요.');
-      }
-
-      applying = true;
-      progressInfo = { pct: 92, label: '새 버전 활성화 및 캐시 전환 중…', text: '92%' };
-      draw();
       await activateWaitingWorker(registration, targetRelease);
-
-      applying = false;
-      pending = false;
       progressInfo = { pct: 100, label: '업데이트 적용 완료!', text: '100%' };
-      updateNote = `새 버전${targetVer ? ' v' + targetVer : ''} 적용을 완료했습니다. 최신 앱을 여는 중입니다…`;
-      updateTone = 'ok';
       draw();
       finishUpdateReload();
-    } catch (err) {
-      downloading = false;
+    } catch (error) {
       applying = false;
       progressInfo = null;
-      updateNote = '업데이트 실패 · ' + (err?.message || '잠시 후 다시 시도해 주세요.');
+      updateNote = '업데이트 실패 · ' + (error.message || '잠시 후 다시 시도해 주세요.');
       updateTone = 'danger';
       draw();
     }
   }
 
   function bindUpdatePageEvents() {
-    el('install-check')?.addEventListener('click', () => { manualCheck(); });
+    el('install-check')?.addEventListener('click', () => { checkRelease(); });
     el('install-confirm')?.addEventListener('click', () => { handleInstallClick(); });
+    el('install-download')?.addEventListener('click', () => { if (offer) checkRelease(offer); });
     el('install-apply')?.addEventListener('click', () => { runUpdateFlow(); });
   }
 
@@ -1049,17 +1174,22 @@ footer{color:var(--pencil);font-size:13px;line-height:1.6;padding:2px 4px}
       return;
     }
     navigator.getInstalledRelatedApps?.().then(apps => {
-      if (Array.isArray(apps) && apps.length) {
+      const ownApp = a => a?.platform === 'webapp' && (
+        a.url === new URL('manifest.webmanifest', base).href ||
+        a.id === scopeHref || a.id === new URL('studio.html', base).href
+      );
+      if (!installEvent && Array.isArray(apps) && apps.some(ownApp)) {
         appInstalled = true;
         draw();
       }
     }).catch(() => {});
   }
 
-  function prepare() {
+  async function prepare() {
     return preparePWA(base, (text, ok) => {
       detail = text;
       ready = ok;
+      if (ok && progressInfo?.files && !downloading && !installingWorker()) progressInfo = null;
       draw();
     }, reg => {
       if (reg !== registration) changed(reg);
@@ -1081,45 +1211,27 @@ footer{color:var(--pencil);font-size:13px;line-height:1.6;padding:2px 4px}
     updateTone = 'ok';
     draw();
   });
-  window.addEventListener('online', () => { prepare(); if (isUpdatePage) manualCheck(); else draw(); });
+  window.addEventListener('online', () => { checkRelease(); });
   window.addEventListener('offline', draw);
   matchMedia('(display-mode: standalone)').addEventListener?.('change', draw);
   matchMedia('(display-mode: window-controls-overlay)').addEventListener?.('change', draw);
 
   function start() {
     detectInstalledApps();
-    if (isUpdatePage) {
-      bindUpdatePageEvents();
-      draw();
-      prepare().finally(() => {
-        fetchServerRelease().then(rel => {
-          if (rel) serverRelease = rel;
-          return refreshWorkerInfo();
-        });
-      });
-    } else {
-      const frame = document.querySelector('iframe');
-      if (frame) frame.addEventListener('load', drawHeaderButton);
-      draw();
-      prepare().finally(() => {
-        fetchServerRelease().then(rel => {
-          if (rel) serverRelease = rel;
-          return refreshWorkerInfo();
-        });
-      });
-      setInterval(() => {
-        if (!document.hidden && registration) {
-          updatePWA(registration).catch(() => {});
-          fetchServerRelease().then(rel => {
-            if (rel) serverRelease = rel;
-            return refreshWorkerInfo();
-          });
-        }
-      }, 5 * 60 * 1000);
+    if (isUpdatePage) bindUpdatePageEvents();
+    else document.querySelector('iframe')?.addEventListener('load', drawHeaderButton);
+    draw();
+    if (navigator.serviceWorker) {
+      prepare().then(() => checkRelease());
+      const visibleCheck = () => {
+        if (!document.hidden && registration && !checking && !downloading && !applying) checkRelease();
+      };
+      document.addEventListener('visibilitychange', visibleCheck);
+      window.addEventListener('pageshow', e => { if (e.persisted) visibleCheck(); });
+      if (!isUpdatePage) setInterval(visibleCheck, 5 * 60 * 1000);
     }
-    navigator.serviceWorker.addEventListener('controllerchange', () => {
-      prepare();
-      refreshWorkerInfo();
+    navigator.serviceWorker?.addEventListener('controllerchange', () => {
+      if (!applying) refreshWorkerInfo();
     });
   }
 

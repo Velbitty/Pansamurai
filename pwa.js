@@ -428,19 +428,19 @@
     let stateText = detail || '오프라인 준비 상태를 확인하고 있습니다.';
     let tone = '';
     if (applying) {
-      stateText = `열린 작업을 안전하게 저장하고 새 버전${targetVer ? ' v' + targetVer : ''}을 적용하고 있습니다…`;
+      stateText = `열린 작업을 안전하게 저장하고 새 버전${targetVer ? '(v' + targetVer + ')' : ''}을 적용하고 있습니다…`;
       tone = 'warn';
     } else if (downloading || registration?.installing) {
-      stateText = `새 버전${targetVer ? ' v' + targetVer : ''} 파일을 기기에 내려받아 검증하고 있습니다…`;
+      stateText = `새 버전${targetVer ? '(v' + targetVer + ')' : ''} 파일을 기기에 내려받아 검증하고 있습니다…`;
       tone = 'warn';
     } else if (updateNote) {
       stateText = updateNote;
       tone = updateTone || (updateNote.includes('보류') || updateNote.includes('실패') ? 'danger' : 'ok');
     } else if (pending) {
-      stateText = `새 버전${targetVer ? ' v' + targetVer : ''}이 준비되었습니다. 아래 '업데이트 하기' 버튼을 눌러 적용하세요.`;
+      stateText = `새 버전${targetVer ? '(v' + targetVer + ')' : ''}이 준비되었습니다. 아래 '업데이트 하기' 버튼을 눌러 적용하세요.`;
       tone = 'warn';
     } else if (hasServerUpdate()) {
-      stateText = `새 버전${targetVer ? ' v' + targetVer : ''}이 확인되었습니다. 아래 '업데이트 하기' 버튼을 눌러 업데이트를 진행하세요.`;
+      stateText = `새 버전${targetVer ? '(v' + targetVer + ')' : ''}이 확인되었습니다. 아래 '업데이트 하기' 버튼을 눌러 업데이트를 진행하세요.`;
       tone = 'warn';
     } else if (checking) {
       stateText = '서버에서 최신 버전을 확인하고 있습니다…';
@@ -503,7 +503,7 @@
       await refreshWorkerInfo();
       if (pending || hasServerUpdate()) {
         const nextVer = serverRelease?.version || waitingInfo?.version || '';
-        updateNote = `새 버전${nextVer ? ' v' + nextVer : ''}이 확인되었습니다. 아래 '업데이트 하기' 버튼을 눌러 업데이트를 진행하세요.`;
+        updateNote = `새 버전${nextVer ? '(v' + nextVer + ')' : ''}이 확인되었습니다. 아래 '업데이트 하기' 버튼을 눌러 업데이트를 진행하세요.`;
         updateTone = 'warn';
       } else if (navigator.onLine === false) {
         updateNote = '오프라인 상태라 서버 확인을 건너뛰었습니다. 기기 저장본은 바로 실행 가능합니다.';
@@ -531,6 +531,10 @@
         if (reg.waiting) {
           const pin = new URL(reg.waiting.scriptURL).searchParams.get('release');
           if (!targetRelease || !pin || pin === targetRelease) return resolve(reg.waiting);
+        }
+        if (reg.active && targetRelease) {
+          const activePin = new URL(reg.active.scriptURL).searchParams.get('release');
+          if (activePin === targetRelease && !reg.installing) return resolve(reg.active);
         }
         return false;
       };

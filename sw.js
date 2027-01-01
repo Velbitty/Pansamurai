@@ -1,7 +1,7 @@
 /* Install bundle. Cache only named application assets, never user requests. */
 'use strict';
-const VERSION = "df6233e682241520";
-const APP_VERSION = "0.1.5";
+const VERSION = "519b845d07cdadf8";
+const APP_VERSION = "0.1.6";
 const APP = "Pansamurai";
 const FILES = ["OFL.txt","apple-touch-icon.png","index.html","information.html","manifest.webmanifest","offline.html","pwa-icon-192.png","pwa-icon-512.png","pwa-icon-maskable.png","pwa.js","update.html"];
 const MODELS = {};
@@ -14,7 +14,7 @@ const shellURLs = [...files.keys()];
 const entry = files.has(asset('index.html')) ? 'index.html' : 'studio.html';
 const models = new Map(Object.entries(MODELS).map(([file, meta]) => [asset(file), meta]));
 // Embedded at build time. Only cache the declared static URLs for this scope.
-const ESTIMATES = {"OFL.txt":4418,"apple-touch-icon.png":7458,"index.html":4785994,"information.html":12332,"manifest.webmanifest":804,"offline.html":1653,"pwa-icon-192.png":11718,"pwa-icon-512.png":48660,"pwa-icon-maskable.png":34681,"pwa.js":29951,"update.html":39560};
+const ESTIMATES = {"OFL.txt":4418,"apple-touch-icon.png":7458,"index.html":4834264,"information.html":12332,"manifest.webmanifest":804,"offline.html":1653,"pwa-icon-192.png":11718,"pwa-icon-512.png":48660,"pwa-icon-maskable.png":34681,"pwa.js":30211,"update.html":39820};
 // 구버전(v0.1.2~v0.1.4) 캐시에 갇혀 update.html 버튼이 비활성화 데드락에 걸린 브라우저를 1회 자동 구출하기 위한 해시 목록
 const LEGACY_TRAPPED_CACHES = [
   'c04a0fe4f709afbf', '03d7e69d445307f3', '58f007a2ba81635c',

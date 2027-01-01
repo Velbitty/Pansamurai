@@ -1,7 +1,7 @@
 /* Install bundle. Cache only named application assets, never user requests. */
 'use strict';
-const VERSION = "cb66583708759027";
-const APP_VERSION = "0.1.4";
+const VERSION = "df6233e682241520";
+const APP_VERSION = "0.1.5";
 const APP = "Pansamurai";
 const FILES = ["OFL.txt","apple-touch-icon.png","index.html","information.html","manifest.webmanifest","offline.html","pwa-icon-192.png","pwa-icon-512.png","pwa-icon-maskable.png","pwa.js","update.html"];
 const MODELS = {};
@@ -14,7 +14,14 @@ const shellURLs = [...files.keys()];
 const entry = files.has(asset('index.html')) ? 'index.html' : 'studio.html';
 const models = new Map(Object.entries(MODELS).map(([file, meta]) => [asset(file), meta]));
 // Embedded at build time. Only cache the declared static URLs for this scope.
-const ESTIMATES = {"OFL.txt":4418,"apple-touch-icon.png":7458,"index.html":4784408,"information.html":12332,"manifest.webmanifest":804,"offline.html":1653,"pwa-icon-192.png":11718,"pwa-icon-512.png":48660,"pwa-icon-maskable.png":34681,"pwa.js":28785,"update.html":9613};
+const ESTIMATES = {"OFL.txt":4418,"apple-touch-icon.png":7458,"index.html":4785994,"information.html":12332,"manifest.webmanifest":804,"offline.html":1653,"pwa-icon-192.png":11718,"pwa-icon-512.png":48660,"pwa-icon-maskable.png":34681,"pwa.js":29951,"update.html":39560};
+// 구버전(v0.1.2~v0.1.4) 캐시에 갇혀 update.html 버튼이 비활성화 데드락에 걸린 브라우저를 1회 자동 구출하기 위한 해시 목록
+const LEGACY_TRAPPED_CACHES = [
+  'c04a0fe4f709afbf', '03d7e69d445307f3', '58f007a2ba81635c',
+  '386a919f0658ca9a', '751da274d11523a9', 'd5b37cd222e371d8', 'c832f4ffdbe47ff2',
+  'cb66583708759027', '75caf923f8b56cbe'
+];
+let rescuedLegacy = false;
 const MiB = 1024 * 1024;
 const isFull = e => e?.name === 'QuotaExceededError' || e?.code === 'space';
 function spaceError(required, free) {
@@ -180,9 +187,16 @@ async function installShell() {
     await notifyClients('PANSAMURAI_FAILED', failure(err));
     throw err;
   }
-  const fresh = !(await caches.keys()).includes(SHELL);
-  try { await bundle(); }
-  catch (error) {
+  const existingKeys = await caches.keys();
+  const fresh = !existingKeys.includes(SHELL);
+  const hasTrappedLegacy = existingKeys.some(k => LEGACY_TRAPPED_CACHES.some(h => k.includes(h)));
+  try {
+    await bundle();
+    if (hasTrappedLegacy && typeof self.skipWaiting === 'function') {
+      rescuedLegacy = true;
+      await self.skipWaiting();
+    }
+  } catch (error) {
     if (fresh) try { await caches.delete(SHELL); } catch {}
     const info = failure(error);
     await notifyClients('YEONY_STORAGE_ERROR', info);
@@ -200,6 +214,18 @@ self.addEventListener('install', event => event.waitUntil(installShell()));
 self.addEventListener('activate', event => event.waitUntil((async () => {
   await removeOld(key => key.startsWith(PREFIX) && /^[a-f0-9]{16}:shell$/.test(key.slice(PREFIX.length)));
   await self.clients.claim();
+  if (rescuedLegacy) {
+    rescuedLegacy = false;
+    try {
+      const wins = await self.clients.matchAll({ type: 'window' });
+      for (const client of wins) {
+        const p = new URL(client.url).pathname;
+        if (/\/update(?:\.html)?$/.test(p) && typeof client.navigate === 'function') {
+          await client.navigate(client.url);
+        }
+      }
+    } catch {}
+  }
 })()));
 async function prepare(port) {
   const count = 0, total = models.size;
@@ -212,7 +238,9 @@ async function prepare(port) {
   } catch (e) { report('incomplete', failure(e)); }
 }
 self.addEventListener('message', event => {
-  if (event.data?.type === 'YEONY_SAVE_AND_APPLY') event.waitUntil(saveAndActivate(event));
+  if (event.data?.type === 'PANSAMURAI_APPLY' || event.data?.type === 'YEONY_SAVE_AND_APPLY') {
+    event.waitUntil(applyUpdate(event));
+  }
   if (event.data?.type === 'PREPARE' && event.ports[0]) event.waitUntil(prepare(event.ports[0]));
   if (event.data?.type === 'PANSAMURAI_INFO' && event.ports[0]) {
     try { event.ports[0].postMessage({ app: APP, version: APP_VERSION, release: VERSION }); } catch {}
@@ -228,10 +256,12 @@ self.addEventListener('fetch', event => {
   if (files.has(key + '.html')) key += '.html';
   if (!files.has(key) && !models.has(key)) return;
   event.respondWith((async () => {
-    // 전용 업데이트 페이지(update.html)는 온라인 시 최신 네트워크 우선, 오프라인 시 캐시 폴백
+    // 전용 업데이트 페이지(update.html)는 온라인 시 캐시 우회 네트워크 우선(인라인 스크립트 포함 최신본), 오프라인 시 캐시 폴백
     if (key === asset('update.html') && self.navigator?.onLine !== false) {
       try {
-        const fresh = await fetch(req, { cache: 'no-cache' });
+        const bust = new URL(key);
+        bust.searchParams.set('_u', Date.now().toString(36));
+        const fresh = await fetch(bust.href, { cache: 'no-store', credentials: 'same-origin' });
         if (fresh?.ok) return fresh;
       } catch {}
     }
@@ -244,51 +274,39 @@ self.addEventListener('fetch', event => {
 });
 
 let applyingUpdate = false;
-async function saveAndActivate(event) {
+async function applyUpdate(event) {
   const answer = event.ports?.[0];
   const tell = (ok, message) => { try { answer?.postMessage({ ok, message }); } catch {} };
-  if (!answer || !event.source?.url) return;
-  const source = new URL(event.source.url);
-  if (source.origin !== self.location.origin || (!source.href.startsWith(SCOPE) && !['/', '/index.html'].includes(source.pathname))) return;
-  if (applyingUpdate) return tell(false, '다른 창에서 이미 업데이트를 준비하고 있습니다.');
+  if (event.source?.url) {
+    const source = new URL(event.source.url);
+    if (source.origin !== self.location.origin || (!source.href.startsWith(SCOPE) && !['/', '/index.html', '/update.html'].includes(source.pathname))) return;
+  }
+  if (event.data?.release && event.data.release !== VERSION) {
+    return tell(false, '요청한 버전과 대기 중인 워커 버전이 다릅니다. 다시 확인해 주세요.');
+  }
+  if (applyingUpdate) return tell(false, '이미 새 버전을 적용하고 있습니다.');
   applyingUpdate = true;
-  const job = crypto.randomUUID(), until = Date.now() + 60000;
-  const editors = async () => {
-    const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-    return clients.filter(client => {
-      const u = new URL(client.url);
-      u.search = ''; u.hash = '';
-      if (!u.href.startsWith(SCOPE)) return false;
-      const path = u.href.slice(SCOPE.length);
-      const target = FILES.find(name => ['dist/index.html', 'pansamurai.html', 'index.html'].includes(name)) || 'index.html';
-      return path === target || path + '.html' === target || (target === 'index.html' && path === '') || (target === 'dist/index.html' && path === 'dist/');
-    });
-  };
-  const busy = '작업창에서 저장 완료를 확인하지 못했습니다. 작업을 직접 저장하고 창을 다시 열어 주세요.';
-  const ask = (client, phase) => new Promise((resolve, reject) => {
-    const channel = new MessageChannel();
-    const done = err => { clearTimeout(timer); channel.port1.close(); err ? reject(err) : resolve(); };
-    const timer = setTimeout(() => done(Error(busy)), Math.max(1, until - Date.now()));
-    channel.port1.onmessage = e => done(e.data?.ok ? null : Error(e.data?.message || busy));
-    channel.port1.onmessageerror = () => done(Error(busy));
-    try { client.postMessage({ type: 'YEONY_SAVE_WORK', phase, job, until }, [channel.port2]); } catch { done(Error(busy)); }
-  });
-  let clients = [];
   try {
-    clients = await editors();
-    const check = async () => {
-      const now = await editors();
-      if (Date.now() >= until || now.length !== clients.length || clients.some(c => !now.some(n => n.id === c.id)))
-        throw Error('작업창이 변경되었습니다. 다시 시도해 주세요.');
-    };
-    await Promise.all(clients.map(c => ask(c, 'save')));
-    await check();
-    await Promise.all(clients.map(c => ask(c, 'arm')));
-    await check();
-    await self.skipWaiting();
-    tell(true, '저장을 확인했습니다. 업데이트를 적용합니다.');
+    // 열린 편집 창이 있으면 최대 1초 동안 즉시 저장(localStorage·IndexedDB) 플러시를 요청하되, 백그라운드 절전 탭 때문에 멈추지 않도록 보장
+    try {
+      const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+      const editors = clients.filter(c => c.url.startsWith(SCOPE) && !/\/update(?:\.html)?(?:[?#]|$)/.test(c.url));
+      if (editors.length && typeof MessageChannel === 'function') {
+        await Promise.allSettled(editors.map(client => new Promise(resolve => {
+          const ch = new MessageChannel();
+          const timer = setTimeout(() => { try { ch.port1.close(); } catch {} resolve(); }, 900);
+          ch.port1.onmessage = () => { clearTimeout(timer); try { ch.port1.close(); } catch {} resolve(); };
+          ch.port1.onmessageerror = () => { clearTimeout(timer); try { ch.port1.close(); } catch {} resolve(); };
+          try { client.postMessage({ type: 'PANSAMURAI_FLUSH_SAVE' }, [ch.port2]); }
+          catch { clearTimeout(timer); try { ch.port1.close(); } catch {} resolve(); }
+        })));
+      }
+    } catch {}
+    if (typeof self.skipWaiting === 'function') await self.skipWaiting();
+    tell(true, '새 버전을 적용했습니다.');
   } catch (error) {
-    for (const c of clients) try { c.postMessage({ type: 'YEONY_SAVE_WORK', phase: 'cancel', job }); } catch {}
-    tell(false, error.message || busy);
-  } finally { applyingUpdate = false; }
+    tell(false, error?.message || '새 버전 적용에 실패했습니다.');
+  } finally {
+    applyingUpdate = false;
+  }
 }

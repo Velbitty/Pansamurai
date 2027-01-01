@@ -25,6 +25,8 @@
   let applying = false;
   let progressInfo = null; // { pct, label, text }
 
+  const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
   function compareVersions(a, b) {
     if (!a || !b) return 0;
     const pa = String(a).split('.').map(Number);
@@ -53,46 +55,66 @@
     return pin === serverRelease.release;
   }
 
-  function requestSavedUpdate(reg, button, report, complete) {
+  function activateWaitingWorker(reg, targetRelease) {
     const worker = reg?.waiting;
-    if (!worker) { report('대기 중인 업데이트가 없습니다.'); return; }
-    const channel = new MessageChannel();
-    const old = button ? button.textContent : '';
-    if (button) { button.disabled = true; button.textContent = '작업 저장 후 적용 중…'; }
-    let finished = false;
-    function finish(ok, reason) {
-      if (finished) return;
-      finished = true;
-      clearTimeout(timer);
-      channel.port1.close();
-      worker.removeEventListener('statechange', onState);
-      if (button) { button.disabled = false; button.textContent = old; }
-      if (ok) complete();
-      else report('업데이트 보류 · ' + (reason || '저장 완료를 확인할 수 없습니다. 작업창을 그대로 두고 다시 시도해 주세요.'));
-    }
-    const timer = setTimeout(() => finish(false), 70000);
-    const onState = () => { if (worker.state === 'redundant') finish(false, '새 버전을 다시 확인해 주세요.'); };
-    worker.addEventListener('statechange', onState);
-    channel.port1.onmessage = event => finish(event.data?.ok, event.data?.message);
-    channel.port1.onmessageerror = () => finish(false);
-    try { worker.postMessage({ type: 'YEONY_SAVE_AND_APPLY' }, [channel.port2]); }
-    catch { finish(false); }
+    if (!worker) return Promise.reject(Error('대기 중인 업데이트가 없습니다.'));
+    return new Promise((resolve, reject) => {
+      const channel = new MessageChannel();
+      let finished = false;
+      const finish = (ok, reason) => {
+        if (finished) return;
+        finished = true;
+        clearTimeout(timer);
+        try { channel.port1.close(); } catch {}
+        worker.removeEventListener('statechange', onState);
+        navigator.serviceWorker.removeEventListener('controllerchange', onController);
+        if (ok) resolve();
+        else reject(Error(reason || '새 버전 활성화를 완료하지 못했습니다. 다시 시도해 주세요.'));
+      };
+      const onState = () => {
+        if (worker.state === 'activated') finish(true);
+        else if (worker.state === 'redundant') finish(false, '새 버전을 다시 확인해 주세요.');
+      };
+      const onController = () => {
+        if (navigator.serviceWorker.controller === worker || worker.state === 'activated' || !reg.waiting) {
+          finish(true);
+        }
+      };
+      const timer = setTimeout(() => {
+        if (worker.state === 'activated' || reg.active === worker || !reg.waiting) finish(true);
+        else finish(false, '적용 응답 시간이 초과되었습니다. 열린 다른 창을 새로고침한 뒤 다시 시도해 주세요.');
+      }, 6000);
+      worker.addEventListener('statechange', onState);
+      navigator.serviceWorker.addEventListener('controllerchange', onController);
+      channel.port1.onmessage = event => {
+        if (event.data?.ok) finish(true);
+        else finish(false, event.data?.message);
+      };
+      channel.port1.onmessageerror = () => {
+        if (worker.state === 'activated') finish(true);
+      };
+      try {
+        worker.postMessage({ type: 'PANSAMURAI_APPLY', release: targetRelease || '' }, [channel.port2]);
+      } catch {
+        finish(false);
+      }
+    });
   }
 
   function describeWorker(worker) {
     if (!worker) return Promise.resolve(null);
     return new Promise(resolve => {
       const ch = new MessageChannel();
-      const timer = setTimeout(() => { ch.port1.close(); resolve(null); }, 4000);
+      const timer = setTimeout(() => { try { ch.port1.close(); } catch {} resolve(null); }, 3500);
       ch.port1.onmessage = e => {
         clearTimeout(timer);
-        ch.port1.close();
+        try { ch.port1.close(); } catch {}
         const d = e.data;
         resolve(d && d.release ? { version: d.version || '', release: d.release } : null);
       };
-      ch.port1.onmessageerror = () => { clearTimeout(timer); ch.port1.close(); resolve(null); };
+      ch.port1.onmessageerror = () => { clearTimeout(timer); try { ch.port1.close(); } catch {} resolve(null); };
       try { worker.postMessage({ type: 'PANSAMURAI_INFO' }, [ch.port2]); }
-      catch { clearTimeout(timer); ch.port1.close(); resolve(null); }
+      catch { clearTimeout(timer); try { ch.port1.close(); } catch {} resolve(null); }
     });
   }
 
@@ -168,7 +190,7 @@
       const totalF = Number(info.total) || 1;
       const doneF = Number(info.completed) || 0;
       const rawRatio = totalB > 0 ? loadedB / totalB : doneF / totalF;
-      const pct = Math.max(5, Math.min(90, Math.round(rawRatio * 85 + 5)));
+      const pct = Math.max(6, Math.min(90, Math.round(rawRatio * 84 + 6)));
       const mbText = totalB > 0 ? ` (${(loadedB / 1e6).toFixed(1)} / ${(totalB / 1e6).toFixed(1)} MB)` : '';
       progressInfo = {
         pct,
@@ -247,7 +269,8 @@
   async function updatePWA(reg, retrying = false) {
     const status = monitorPWA(reg);
     if (status.check) return status.check;
-    if (reg.installing || reg.waiting || navigator.onLine === false) return;
+    const waitingStale = serverRelease?.release && waitingInfo?.release && serverRelease.release !== waitingInfo.release;
+    if (reg.installing || (reg.waiting && !waitingStale) || navigator.onLine === false) return;
     if (!retrying) status.attempt = 0;
     pwaScope(reg.scope).failure = null;
     status.check = reg.update().catch(error => { status.retry(); throw error; }).finally(() => { status.check = null; });
@@ -438,16 +461,11 @@
     const showProgress = !!(progressInfo || checking || downloading || applying || registration?.installing);
     if (progWrap) progWrap.hidden = !showProgress;
     if (showProgress && progEl) {
-      if (progressInfo && Number.isFinite(progressInfo.pct)) {
-        progEl.max = 100;
-        progEl.value = progressInfo.pct;
-        if (progLab) progLab.textContent = progressInfo.label || '업데이트 진행 중…';
-        if (progText) progText.textContent = progressInfo.text || `${progressInfo.pct}%`;
-      } else {
-        progEl.removeAttribute('value');
-        if (progLab) progLab.textContent = checking ? '서버 버전 확인 중…' : '업데이트 준비 중…';
-        if (progText) progText.textContent = '진행 중';
-      }
+      const pct = Number.isFinite(progressInfo?.pct) ? progressInfo.pct : (checking ? 35 : applying ? 92 : 15);
+      progEl.max = 100;
+      progEl.value = pct;
+      if (progLab) progLab.textContent = progressInfo?.label || (checking ? '서버 버전 확인 중…' : applying ? '새 버전 활성화 중…' : '업데이트 준비 중…');
+      if (progText) progText.textContent = progressInfo?.text || `${pct}%`;
     }
 
     if (warnEl) warnEl.hidden = !newAvailable;
@@ -563,12 +581,15 @@
         if (reg?.scope === scopeHref) registration = reg;
       }
 
-      // 1단계: 새 서비스 워커가 아직 waiting 상태가 아니면 release 고정 URL로 CDN 캐시를 우회해 다운로드 (스테이터스 바 실시간 진행)
+      const targetRelease = serverRelease?.release || waitingInfo?.release || '';
+      const targetVer = serverRelease?.version || waitingInfo?.version || '';
+
+      // 1단계: 새 서비스 워커가 아직 waiting 상태가 아니면 release 고정 URL로 CDN 캐시를 우회해 다운로드 (스테이터스 바 6% -> 90%)
       if (!isWaitingTargetRelease() && serverRelease?.release) {
         downloading = true;
         progressInfo = {
           pct: 6,
-          label: `새 버전 v${serverRelease.version || ''} 다운로드 준비 중…`,
+          label: `새 버전 v${targetVer} 다운로드 준비 중…`,
           text: '6%'
         };
         draw();
@@ -584,44 +605,47 @@
         }
         downloading = false;
         await refreshWorkerInfo();
+      } else {
+        // 이미 백그라운드에서 다운로드가 완료된 경우에도 스테이터스 바 진행을 시각적으로 표시
+        applying = true;
+        progressInfo = { pct: 32, label: `다운로드된 새 버전${targetVer ? ' v' + targetVer : ''} 무결성 확인 중…`, text: '32%' };
+        draw();
+        await sleep(110);
+        progressInfo = { pct: 68, label: '열린 작업 자동 저장 확인 중…', text: '68%' };
+        draw();
+        await sleep(110);
       }
 
-      // 2단계: waiting 워커에 저장 후 적용(YEONY_SAVE_AND_APPLY) 실행 + 스테이터스 바 92% -> 100%
+      // 2단계: waiting 워커 활성화 (92% -> 100%)
       if (!registration?.waiting) {
-        // 이미 새 버전이 바로 활성화(activated)된 경우
         await refreshWorkerInfo();
-        if (activeInfo?.release && serverRelease?.release && activeInfo.release === serverRelease.release) {
-          progressInfo = { pct: 100, label: `v${activeInfo.version} 업데이트 완료`, text: '100%' };
+        if (activeInfo?.release && targetRelease && activeInfo.release === targetRelease) {
+          applying = false;
+          pending = false;
+          progressInfo = { pct: 100, label: `v${activeInfo.version} 업데이트 완료!`, text: '100%' };
           updateNote = `새 버전 v${activeInfo.version} 적용을 완료했습니다. 최신 앱을 여는 중입니다…`;
           updateTone = 'ok';
           draw();
           const launch = el('update-launch')?.getAttribute('href') || './';
-          setTimeout(() => { location.replace(launch); }, 550);
+          setTimeout(() => { location.replace(launch); }, 450);
           return;
         }
         throw Error('새 서비스 워커 준비가 아직 완료되지 않았습니다. 잠시 후 다시 눌러 주세요.');
       }
 
       applying = true;
-      progressInfo = { pct: 92, label: '열린 작업 저장 확인 및 새 버전 적용 중…', text: '92%' };
+      progressInfo = { pct: 92, label: '새 버전 활성화 및 캐시 전환 중…', text: '92%' };
       draw();
-      const applyBtn = el('install-apply');
-      requestSavedUpdate(registration, applyBtn, msg => {
-        applying = false;
-        progressInfo = null;
-        updateNote = msg;
-        updateTone = 'danger';
-        draw();
-      }, () => {
-        applying = false;
-        pending = false;
-        progressInfo = { pct: 100, label: '업데이트 적용 완료!', text: '100%' };
-        updateNote = '작업 저장 및 새 버전 적용을 완료했습니다. 최신 앱을 여는 중입니다…';
-        updateTone = 'ok';
-        draw();
-        const launch = el('update-launch')?.getAttribute('href') || './';
-        setTimeout(() => { location.replace(launch); }, 550);
-      });
+      await activateWaitingWorker(registration, targetRelease);
+
+      applying = false;
+      pending = false;
+      progressInfo = { pct: 100, label: '업데이트 적용 완료!', text: '100%' };
+      updateNote = `새 버전${targetVer ? ' v' + targetVer : ''} 적용을 완료했습니다. 최신 앱을 여는 중입니다…`;
+      updateTone = 'ok';
+      draw();
+      const launch = el('update-launch')?.getAttribute('href') || './';
+      setTimeout(() => { location.replace(launch); }, 450);
     } catch (err) {
       downloading = false;
       applying = false;

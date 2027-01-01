@@ -1,7 +1,7 @@
 /* Install bundle. Cache only named application assets, never user requests. */
 'use strict';
-const VERSION = "519b845d07cdadf8";
-const APP_VERSION = "0.1.6";
+const VERSION = "97c8d1422b98126b";
+const APP_VERSION = "0.1.7";
 const APP = "Pansamurai";
 const FILES = ["OFL.txt","apple-touch-icon.png","index.html","information.html","manifest.webmanifest","offline.html","pwa-icon-192.png","pwa-icon-512.png","pwa-icon-maskable.png","pwa.js","update.html"];
 const MODELS = {};
